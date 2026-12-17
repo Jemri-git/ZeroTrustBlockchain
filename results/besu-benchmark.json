@@ -1,0 +1,88 @@
+{
+  "reseau": "Besu 24.12.2, QBFT, 4 validateurs Docker sur une machine, bloc 2 s",
+  "operation": "CTIRegistry.submitIntel",
+  "ecritures": [
+    {
+      "tauxVise": 5,
+      "envoyees": 75,
+      "tauxEnvoiReel": 5.1,
+      "confirmeesOk": 75,
+      "echecs": 0,
+      "erreursEnvoi": 0,
+      "debitConfirme": 4.6,
+      "latenceMoyenne": 1.5,
+      "latenceMediane": 1.5,
+      "latenceP95": 2.5,
+      "latenceMax": 2.5,
+      "blocsUtilises": 8,
+      "gasMoyenParTx": 605379
+    },
+    {
+      "tauxVise": 10,
+      "envoyees": 150,
+      "tauxEnvoiReel": 10,
+      "confirmeesOk": 150,
+      "echecs": 0,
+      "erreursEnvoi": 0,
+      "debitConfirme": 9.3,
+      "latenceMoyenne": 1.7,
+      "latenceMediane": 1.7,
+      "latenceP95": 2.6,
+      "latenceMax": 2.9,
+      "blocsUtilises": 8,
+      "gasMoyenParTx": 662362
+    },
+    {
+      "tauxVise": 20,
+      "envoyees": 300,
+      "tauxEnvoiReel": 20,
+      "confirmeesOk": 300,
+      "echecs": 0,
+      "erreursEnvoi": 0,
+      "debitConfirme": 17.9,
+      "latenceMoyenne": 2,
+      "latenceMediane": 2,
+      "latenceP95": 3,
+      "latenceMax": 3.2,
+      "blocsUtilises": 9,
+      "gasMoyenParTx": 720054
+    },
+    {
+      "tauxVise": 40,
+      "envoyees": 600,
+      "tauxEnvoiReel": 40,
+      "confirmeesOk": 600,
+      "echecs": 0,
+      "erreursEnvoi": 0,
+      "debitConfirme": 35.7,
+      "latenceMoyenne": 2.6,
+      "latenceMediane": 2.6,
+      "latenceP95": 3.6,
+      "latenceMax": 4,
+      "blocsUtilises": 8,
+      "gasMoyenParTx": 777789
+    },
+    {
+      "tauxVise": 80,
+      "envoyees": 1200,
+      "tauxEnvoiReel": 80,
+      "confirmeesOk": 1200,
+      "echecs": 0,
+      "erreursEnvoi": 0,
+      "debitConfirme": 31.2,
+      "latenceMoyenne": 13.6,
+      "latenceMediane": 9.6,
+      "latenceP95": 26.7,
+      "latenceMax": 28.1,
+      "blocsUtilises": 6,
+      "gasMoyenParTx": 836067
+    }
+  ],
+  "lectures": {
+    "requetes": 1000,
+    "erreurs": 0,
+    "debit": 266.2,
+    "latenceMoyenneMs": 75.1,
+    "latenceP95Ms": 115
+  }
+}

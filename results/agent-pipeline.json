@@ -1,0 +1,70 @@
+{
+  "repetitions": 5,
+  "statistique": "médiane",
+  "mesures": [
+    {
+      "iocs": 10,
+      "paquetOctets": 7804,
+      "medianeMs": {
+        "anonymisation": 0.23,
+        "bundle STIX": 23.97,
+        "chiffrement AES-GCM": 0.07,
+        "SHA-256": 0.04,
+        "dépôt IPFS": 44.93,
+        "lecture IPFS": 6.92,
+        "vérification + déchiffrement": 0.15,
+        "enveloppe ECIES": 3.04,
+        "ouverture ECIES": 1.48
+      },
+      "totalMs": 80.8
+    },
+    {
+      "iocs": 100,
+      "paquetOctets": 69562,
+      "medianeMs": {
+        "anonymisation": 1.18,
+        "bundle STIX": 212.41,
+        "chiffrement AES-GCM": 0.13,
+        "SHA-256": 0.13,
+        "dépôt IPFS": 61.6,
+        "lecture IPFS": 8.39,
+        "vérification + déchiffrement": 0.26,
+        "enveloppe ECIES": 3.11,
+        "ouverture ECIES": 1.51
+      },
+      "totalMs": 288.7
+    },
+    {
+      "iocs": 1000,
+      "paquetOctets": 687751,
+      "medianeMs": {
+        "anonymisation": 14.63,
+        "bundle STIX": 2083.73,
+        "chiffrement AES-GCM": 1.07,
+        "SHA-256": 1.03,
+        "dépôt IPFS": 118.85,
+        "lecture IPFS": 22.65,
+        "vérification + déchiffrement": 2.18,
+        "enveloppe ECIES": 2.9,
+        "ouverture ECIES": 1.43
+      },
+      "totalMs": 2248.5
+    },
+    {
+      "iocs": 5000,
+      "paquetOctets": 3435159,
+      "medianeMs": {
+        "anonymisation": 75.09,
+        "bundle STIX": 10522.32,
+        "chiffrement AES-GCM": 9.0,
+        "SHA-256": 5.02,
+        "dépôt IPFS": 165.89,
+        "lecture IPFS": 108.05,
+        "vérification + déchiffrement": 14.02,
+        "enveloppe ECIES": 3.26,
+        "ouverture ECIES": 1.52
+      },
+      "totalMs": 10904.2
+    }
+  ]
+}

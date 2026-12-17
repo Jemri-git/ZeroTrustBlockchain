@@ -1,0 +1,99 @@
+"""Configuration d'un agent (une instance par organisation).
+
+En laboratoire, la clé de transaction des organisations de démonstration et du
+coordinateur est lue dans network/accounts.json (généré par setup_network.py). Une
+organisation inscrite avec « ctiagent join » a son compte dans agent/data/<role>/account.json.
+Variables d'environnement reconnues : CTI_ROLE, CTI_RPC_URL, CTI_IPFS_URL,
+CTI_DEPLOYMENT, CTI_ACCOUNTS, CTI_CONSORTIUM_KEY_FILE, CTI_DATA_DIR,
+CTI_MISP_URL, CTI_MISP_KEY, CTI_ABUSECH_KEY (Auth-Key abuse.ch, pour URLhaus),
+CTI_COORDINATOR_URL (agent du coordinateur : dossiers d'adhésion et annuaire),
+CTI_AUTH (keycloak par défaut, ou local), CTI_KEYCLOAK_URL, CTI_KEYCLOAK_REALM.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]  # racine du dépôt cti-chain
+
+# Nœud Besu de chaque organisation (Mallory et le coordinateur n'en exploitent pas).
+DEFAULT_RPC = {
+    "admin": "http://127.0.0.1:8545",
+    "bank": "http://127.0.0.1:8545",
+    "hospital": "http://127.0.0.1:8555",
+    "telecom": "http://127.0.0.1:8565",
+    "cert": "http://127.0.0.1:8575",
+    "mallory": "http://127.0.0.1:8545",
+}
+DEFAULT_PORTS = {"admin": 8100, "bank": 8101, "hospital": 8102, "telecom": 8103, "cert": 8104, "mallory": 8105}
+
+
+@dataclass
+class Settings:
+    role: str
+    name: str
+    address: str
+    private_key: str
+    rpc_url: str
+    ipfs_url: str
+    deployment_file: Path
+    consortium_key: bytes
+    data_dir: Path
+    misp_url: str | None = None
+    abusech_key: str | None = None
+    misp_key: str | None = None
+    port: int | None = None
+    coordinator_url: str = "http://127.0.0.1:8100"
+    auth_mode: str = "keycloak"
+    keycloak_url: str = "http://127.0.0.1:8080"
+    keycloak_realm: str = "cti-chain"
+
+
+def load_accounts(path: Path | None = None) -> list[dict]:
+    path = path or Path(os.environ.get("CTI_ACCOUNTS", ROOT / "network" / "accounts.json"))
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def data_root() -> Path:
+    return Path(os.environ.get("CTI_DATA_DIR", ROOT / "agent" / "data"))
+
+
+def joined_roles() -> list[str]:
+    """Organisations inscrites avec « ctiagent join » (hors comptes de démonstration)."""
+    return sorted(p.parent.name for p in data_root().glob("*/account.json"))
+
+
+def load_settings(role: str | None = None) -> Settings:
+    role = role or os.environ.get("CTI_ROLE", "bank")
+    accounts = {a["role"]: a for a in load_accounts()}
+    own = data_root() / role / "account.json"
+    if role in accounts:
+        acct = accounts[role]
+    elif own.exists():
+        acct = json.loads(own.read_text(encoding="utf-8"))
+    else:
+        raise SystemExit(f"Rôle inconnu : {role} (attendu : {', '.join(list(accounts) + joined_roles())})")
+    key_file = Path(os.environ.get("CTI_CONSORTIUM_KEY_FILE", ROOT / "network" / "consortium.key"))
+    data_dir = data_root() / role
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return Settings(
+        role=role,
+        name=acct["name"],
+        address=acct["address"],
+        private_key=acct["privateKey"],
+        rpc_url=os.environ.get("CTI_RPC_URL", acct.get("rpcUrl") or DEFAULT_RPC.get(role, DEFAULT_RPC["admin"])),
+        ipfs_url=os.environ.get("CTI_IPFS_URL", "http://127.0.0.1:5001"),
+        deployment_file=Path(os.environ.get("CTI_DEPLOYMENT", ROOT / "contracts" / "deployments" / "besu.json")),
+        consortium_key=bytes.fromhex(key_file.read_text().strip()),
+        data_dir=data_dir,
+        misp_url=os.environ.get("CTI_MISP_URL"),
+        misp_key=os.environ.get("CTI_MISP_KEY"),
+        abusech_key=os.environ.get("CTI_ABUSECH_KEY"),
+        port=acct.get("port") or DEFAULT_PORTS.get(role),
+        coordinator_url=os.environ.get("CTI_COORDINATOR_URL", "http://127.0.0.1:8100"),
+        auth_mode=os.environ.get("CTI_AUTH", "keycloak"),
+        keycloak_url=os.environ.get("CTI_KEYCLOAK_URL", "http://127.0.0.1:8080"),
+        keycloak_realm=os.environ.get("CTI_KEYCLOAK_REALM", "cti-chain"),
+    )

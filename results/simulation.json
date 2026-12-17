@@ -1,0 +1,1745 @@
+{
+  "parametres": {
+    "organisations": 30,
+    "publications": 600,
+    "graine": 42,
+    "erreurHonnete": 0.05
+  },
+  "scenarios": [
+    {
+      "fractionMalveillante": 0,
+      "malveillants": 0,
+      "strategie": "naive",
+      "total": {
+        "fauxSoumis": 0,
+        "fauxAcceptesPct": null,
+        "vraisSoumis": 600,
+        "vraisRejetesPct": 0.5,
+        "siegesMalveillantsPct": 0
+      },
+      "parTiers": [
+        {
+          "fauxSoumis": 0,
+          "fauxAcceptesPct": null,
+          "vraisSoumis": 200,
+          "vraisRejetesPct": 0.5,
+          "siegesMalveillantsPct": 0
+        },
+        {
+          "fauxSoumis": 0,
+          "fauxAcceptesPct": null,
+          "vraisSoumis": 200,
+          "vraisRejetesPct": 0.5,
+          "siegesMalveillantsPct": 0
+        },
+        {
+          "fauxSoumis": 0,
+          "fauxAcceptesPct": null,
+          "vraisSoumis": 200,
+          "vraisRejetesPct": 0.5,
+          "siegesMalveillantsPct": 0
+        }
+      ],
+      "referenceSansReputationFauxAcceptesPct": null,
+      "reputationFinale": {
+        "round": 600,
+        "honest": 97.77166666666668,
+        "malicious": null
+      },
+      "soldeMoyenCTI": {
+        "honnetes": 2513,
+        "malveillants": null
+      },
+      "timeline": [
+        {
+          "round": 10,
+          "honest": 60.02400000000001,
+          "malicious": null
+        },
+        {
+          "round": 20,
+          "honest": 69.31,
+          "malicious": null
+        },
+        {
+          "round": 30,
+          "honest": 75.99333333333334,
+          "malicious": null
+        },
+        {
+          "round": 40,
+          "honest": 80.82933333333334,
+          "malicious": null
+        },
+        {
+          "round": 50,
+          "honest": 84.887,
+          "malicious": null
+        },
+        {
+          "round": 60,
+          "honest": 87.49133333333334,
+          "malicious": null
+        },
+        {
+          "round": 70,
+          "honest": 89.69333333333336,
+          "malicious": null
+        },
+        {
+          "round": 80,
+          "honest": 91.72466666666666,
+          "malicious": null
+        },
+        {
+          "round": 90,
+          "honest": 92.454,
+          "malicious": null
+        },
+        {
+          "round": 100,
+          "honest": 93.03666666666666,
+          "malicious": null
+        },
+        {
+          "round": 110,
+          "honest": 93.22266666666664,
+          "malicious": null
+        },
+        {
+          "round": 120,
+          "honest": 92.3823333333333,
+          "malicious": null
+        },
+        {
+          "round": 130,
+          "honest": 93.547,
+          "malicious": null
+        },
+        {
+          "round": 140,
+          "honest": 94.63733333333333,
+          "malicious": null
+        },
+        {
+          "round": 150,
+          "honest": 93.03533333333334,
+          "malicious": null
+        },
+        {
+          "round": 160,
+          "honest": 94.3726666666667,
+          "malicious": null
+        },
+        {
+          "round": 170,
+          "honest": 93.50133333333335,
+          "malicious": null
+        },
+        {
+          "round": 180,
+          "honest": 94.25566666666667,
+          "malicious": null
+        },
+        {
+          "round": 190,
+          "honest": 94.36499999999998,
+          "malicious": null
+        },
+        {
+          "round": 200,
+          "honest": 93.965,
+          "malicious": null
+        },
+        {
+          "round": 210,
+          "honest": 93.41200000000002,
+          "malicious": null
+        },
+        {
+          "round": 220,
+          "honest": 94.36,
+          "malicious": null
+        },
+        {
+          "round": 230,
+          "honest": 95.12533333333333,
+          "malicious": null
+        },
+        {
+          "round": 240,
+          "honest": 95.84133333333334,
+          "malicious": null
+        },
+        {
+          "round": 250,
+          "honest": 96.663,
+          "malicious": null
+        },
+        {
+          "round": 260,
+          "honest": 96.03733333333335,
+          "malicious": null
+        },
+        {
+          "round": 270,
+          "honest": 97.07766666666672,
+          "malicious": null
+        },
+        {
+          "round": 280,
+          "honest": 96.43033333333334,
+          "malicious": null
+        },
+        {
+          "round": 290,
+          "honest": 95.78000000000002,
+          "malicious": null
+        },
+        {
+          "round": 300,
+          "honest": 95.95466666666667,
+          "malicious": null
+        },
+        {
+          "round": 310,
+          "honest": 96.21066666666667,
+          "malicious": null
+        },
+        {
+          "round": 320,
+          "honest": 96.652,
+          "malicious": null
+        },
+        {
+          "round": 330,
+          "honest": 96.92200000000001,
+          "malicious": null
+        },
+        {
+          "round": 340,
+          "honest": 97.077,
+          "malicious": null
+        },
+        {
+          "round": 350,
+          "honest": 97.87633333333336,
+          "malicious": null
+        },
+        {
+          "round": 360,
+          "honest": 97.19433333333333,
+          "malicious": null
+        },
+        {
+          "round": 370,
+          "honest": 97.76333333333332,
+          "malicious": null
+        },
+        {
+          "round": 380,
+          "honest": 97.63733333333333,
+          "malicious": null
+        },
+        {
+          "round": 390,
+          "honest": 96.38233333333334,
+          "malicious": null
+        },
+        {
+          "round": 400,
+          "honest": 96.19666666666666,
+          "malicious": null
+        },
+        {
+          "round": 410,
+          "honest": 95.97866666666667,
+          "malicious": null
+        },
+        {
+          "round": 420,
+          "honest": 95.44033333333333,
+          "malicious": null
+        },
+        {
+          "round": 430,
+          "honest": 93.47333333333333,
+          "malicious": null
+        },
+        {
+          "round": 440,
+          "honest": 94.479,
+          "malicious": null
+        },
+        {
+          "round": 450,
+          "honest": 94.94166666666666,
+          "malicious": null
+        },
+        {
+          "round": 460,
+          "honest": 95.62933333333332,
+          "malicious": null
+        },
+        {
+          "round": 470,
+          "honest": 94.23433333333334,
+          "malicious": null
+        },
+        {
+          "round": 480,
+          "honest": 93.59166666666668,
+          "malicious": null
+        },
+        {
+          "round": 490,
+          "honest": 93.81800000000001,
+          "malicious": null
+        },
+        {
+          "round": 500,
+          "honest": 93.88933333333334,
+          "malicious": null
+        },
+        {
+          "round": 510,
+          "honest": 93.45933333333336,
+          "malicious": null
+        },
+        {
+          "round": 520,
+          "honest": 94.27066666666666,
+          "malicious": null
+        },
+        {
+          "round": 530,
+          "honest": 95.115,
+          "malicious": null
+        },
+        {
+          "round": 540,
+          "honest": 96.13000000000001,
+          "malicious": null
+        },
+        {
+          "round": 550,
+          "honest": 95.52733333333335,
+          "malicious": null
+        },
+        {
+          "round": 560,
+          "honest": 96.10933333333334,
+          "malicious": null
+        },
+        {
+          "round": 570,
+          "honest": 95.96800000000002,
+          "malicious": null
+        },
+        {
+          "round": 580,
+          "honest": 97.04233333333333,
+          "malicious": null
+        },
+        {
+          "round": 590,
+          "honest": 97.85199999999999,
+          "malicious": null
+        },
+        {
+          "round": 600,
+          "honest": 97.77166666666668,
+          "malicious": null
+        }
+      ]
+    },
+    {
+      "fractionMalveillante": 0.2,
+      "malveillants": 6,
+      "strategie": "naive",
+      "total": {
+        "fauxSoumis": 126,
+        "fauxAcceptesPct": 4,
+        "vraisSoumis": 474,
+        "vraisRejetesPct": 3.6,
+        "siegesMalveillantsPct": 4.2
+      },
+      "parTiers": [
+        {
+          "fauxSoumis": 45,
+          "fauxAcceptesPct": 8.9,
+          "vraisSoumis": 155,
+          "vraisRejetesPct": 7.7,
+          "siegesMalveillantsPct": 9
+        },
+        {
+          "fauxSoumis": 46,
+          "fauxAcceptesPct": 0,
+          "vraisSoumis": 154,
+          "vraisRejetesPct": 1.3,
+          "siegesMalveillantsPct": 2
+        },
+        {
+          "fauxSoumis": 35,
+          "fauxAcceptesPct": 2.9,
+          "vraisSoumis": 165,
+          "vraisRejetesPct": 1.8,
+          "siegesMalveillantsPct": 1.5
+        }
+      ],
+      "referenceSansReputationFauxAcceptesPct": 6.8,
+      "reputationFinale": {
+        "round": 600,
+        "honest": 95.10166666666667,
+        "malicious": 2.24
+      },
+      "soldeMoyenCTI": {
+        "honnetes": 2502,
+        "malveillants": 108
+      },
+      "timeline": [
+        {
+          "round": 10,
+          "honest": 59.89666666666667,
+          "malicious": 42
+        },
+        {
+          "round": 20,
+          "honest": 65.91208333333334,
+          "malicious": 37.54666666666667
+        },
+        {
+          "round": 30,
+          "honest": 71.25708333333334,
+          "malicious": 38.160000000000004
+        },
+        {
+          "round": 40,
+          "honest": 77.18833333333332,
+          "malicious": 33.18333333333333
+        },
+        {
+          "round": 50,
+          "honest": 76.88749999999999,
+          "malicious": 41.98
+        },
+        {
+          "round": 60,
+          "honest": 80.02749999999999,
+          "malicious": 46.218333333333334
+        },
+        {
+          "round": 70,
+          "honest": 81.00541666666665,
+          "malicious": 37.89333333333334
+        },
+        {
+          "round": 80,
+          "honest": 83.38124999999998,
+          "malicious": 37.195
+        },
+        {
+          "round": 90,
+          "honest": 83.27583333333332,
+          "malicious": 31.129999999999995
+        },
+        {
+          "round": 100,
+          "honest": 86.33291666666666,
+          "malicious": 29.85166666666667
+        },
+        {
+          "round": 110,
+          "honest": 87.95416666666667,
+          "malicious": 31.064999999999998
+        },
+        {
+          "round": 120,
+          "honest": 88.57916666666667,
+          "malicious": 31.879999999999995
+        },
+        {
+          "round": 130,
+          "honest": 90.97500000000001,
+          "malicious": 25.929999999999996
+        },
+        {
+          "round": 140,
+          "honest": 92.8975,
+          "malicious": 19.981666666666666
+        },
+        {
+          "round": 150,
+          "honest": 92.19958333333334,
+          "malicious": 20.925
+        },
+        {
+          "round": 160,
+          "honest": 94.71250000000002,
+          "malicious": 19.416666666666668
+        },
+        {
+          "round": 170,
+          "honest": 95.5025,
+          "malicious": 18.261666666666667
+        },
+        {
+          "round": 180,
+          "honest": 93.98833333333333,
+          "malicious": 21.256666666666668
+        },
+        {
+          "round": 190,
+          "honest": 94.31958333333331,
+          "malicious": 17.866666666666664
+        },
+        {
+          "round": 200,
+          "honest": 95.06916666666666,
+          "malicious": 16.398333333333337
+        },
+        {
+          "round": 210,
+          "honest": 95.43124999999999,
+          "malicious": 14.091666666666669
+        },
+        {
+          "round": 220,
+          "honest": 96.19625,
+          "malicious": 12.863333333333335
+        },
+        {
+          "round": 230,
+          "honest": 96.70791666666666,
+          "malicious": 11.465000000000002
+        },
+        {
+          "round": 240,
+          "honest": 96.72708333333333,
+          "malicious": 9.476666666666667
+        },
+        {
+          "round": 250,
+          "honest": 97.67124999999999,
+          "malicious": 8.538333333333334
+        },
+        {
+          "round": 260,
+          "honest": 97.34291666666667,
+          "malicious": 7.733333333333334
+        },
+        {
+          "round": 270,
+          "honest": 97.6675,
+          "malicious": 6.735
+        },
+        {
+          "round": 280,
+          "honest": 97.56958333333331,
+          "malicious": 6.43
+        },
+        {
+          "round": 290,
+          "honest": 96.34416666666665,
+          "malicious": 5.741666666666667
+        },
+        {
+          "round": 300,
+          "honest": 93.68458333333332,
+          "malicious": 8.198333333333332
+        },
+        {
+          "round": 310,
+          "honest": 94.22333333333331,
+          "malicious": 6.803333333333332
+        },
+        {
+          "round": 320,
+          "honest": 94.78875,
+          "malicious": 5.9750000000000005
+        },
+        {
+          "round": 330,
+          "honest": 95.49666666666667,
+          "malicious": 5.3133333333333335
+        },
+        {
+          "round": 340,
+          "honest": 93.9275,
+          "malicious": 4.0616666666666665
+        },
+        {
+          "round": 350,
+          "honest": 93.30666666666667,
+          "malicious": 3.67
+        },
+        {
+          "round": 360,
+          "honest": 94.47041666666667,
+          "malicious": 3.4883333333333333
+        },
+        {
+          "round": 370,
+          "honest": 93.30583333333334,
+          "malicious": 5.846666666666667
+        },
+        {
+          "round": 380,
+          "honest": 93.85875,
+          "malicious": 4.911666666666666
+        },
+        {
+          "round": 390,
+          "honest": 93.69333333333334,
+          "malicious": 4.6466666666666665
+        },
+        {
+          "round": 400,
+          "honest": 94.75666666666666,
+          "malicious": 3.785
+        },
+        {
+          "round": 410,
+          "honest": 94.73916666666666,
+          "malicious": 3.188333333333334
+        },
+        {
+          "round": 420,
+          "honest": 95.16666666666667,
+          "malicious": 3.0716666666666668
+        },
+        {
+          "round": 430,
+          "honest": 94.94541666666669,
+          "malicious": 2.8716666666666666
+        },
+        {
+          "round": 440,
+          "honest": 95.24499999999999,
+          "malicious": 2.8716666666666666
+        },
+        {
+          "round": 450,
+          "honest": 95.96291666666667,
+          "malicious": 2.5
+        },
+        {
+          "round": 460,
+          "honest": 97.00541666666668,
+          "malicious": 2.305
+        },
+        {
+          "round": 470,
+          "honest": 96.71625000000002,
+          "malicious": 2.2716666666666665
+        },
+        {
+          "round": 480,
+          "honest": 95.675,
+          "malicious": 2.235
+        },
+        {
+          "round": 490,
+          "honest": 95.22666666666667,
+          "malicious": 8.676666666666668
+        },
+        {
+          "round": 500,
+          "honest": 94.76583333333333,
+          "malicious": 6.501666666666666
+        },
+        {
+          "round": 510,
+          "honest": 95.14750000000002,
+          "malicious": 5.901666666666667
+        },
+        {
+          "round": 520,
+          "honest": 95.21375,
+          "malicious": 5.318333333333334
+        },
+        {
+          "round": 530,
+          "honest": 95.72666666666665,
+          "malicious": 4.993333333333333
+        },
+        {
+          "round": 540,
+          "honest": 95.42375,
+          "malicious": 4.86
+        },
+        {
+          "round": 550,
+          "honest": 93.35374999999999,
+          "malicious": 4.6000000000000005
+        },
+        {
+          "round": 560,
+          "honest": 94.09666666666668,
+          "malicious": 3.965
+        },
+        {
+          "round": 570,
+          "honest": 93.0075,
+          "malicious": 3.7566666666666664
+        },
+        {
+          "round": 580,
+          "honest": 94.26083333333334,
+          "malicious": 3.2733333333333334
+        },
+        {
+          "round": 590,
+          "honest": 94.93416666666667,
+          "malicious": 2.533333333333333
+        },
+        {
+          "round": 600,
+          "honest": 95.10166666666667,
+          "malicious": 2.24
+        }
+      ]
+    },
+    {
+      "fractionMalveillante": 0.33,
+      "malveillants": 10,
+      "strategie": "naive",
+      "total": {
+        "fauxSoumis": 201,
+        "fauxAcceptesPct": 7.5,
+        "vraisSoumis": 399,
+        "vraisRejetesPct": 8.3,
+        "siegesMalveillantsPct": 11.3
+      },
+      "parTiers": [
+        {
+          "fauxSoumis": 69,
+          "fauxAcceptesPct": 15.9,
+          "vraisSoumis": 131,
+          "vraisRejetesPct": 13.7,
+          "siegesMalveillantsPct": 18.7
+        },
+        {
+          "fauxSoumis": 57,
+          "fauxAcceptesPct": 7,
+          "vraisSoumis": 143,
+          "vraisRejetesPct": 9.8,
+          "siegesMalveillantsPct": 12.3
+        },
+        {
+          "fauxSoumis": 75,
+          "fauxAcceptesPct": 0,
+          "vraisSoumis": 125,
+          "vraisRejetesPct": 0.8,
+          "siegesMalveillantsPct": 2.8
+        }
+      ],
+      "referenceSansReputationFauxAcceptesPct": 22,
+      "reputationFinale": {
+        "round": 600,
+        "honest": 94.81750000000001,
+        "malicious": 1.9550000000000005
+      },
+      "soldeMoyenCTI": {
+        "honnetes": 2472,
+        "malveillants": 201
+      },
+      "timeline": [
+        {
+          "round": 10,
+          "honest": 54.396,
+          "malicious": 53.56
+        },
+        {
+          "round": 20,
+          "honest": 63.767999999999994,
+          "malicious": 48.480000000000004
+        },
+        {
+          "round": 30,
+          "honest": 68.645,
+          "malicious": 48.97500000000001
+        },
+        {
+          "round": 40,
+          "honest": 75.683,
+          "malicious": 40.22500000000001
+        },
+        {
+          "round": 50,
+          "honest": 77.5265,
+          "malicious": 47.813
+        },
+        {
+          "round": 60,
+          "honest": 80.5045,
+          "malicious": 43.465999999999994
+        },
+        {
+          "round": 70,
+          "honest": 80.8115,
+          "malicious": 45.735
+        },
+        {
+          "round": 80,
+          "honest": 82.74100000000001,
+          "malicious": 43.563
+        },
+        {
+          "round": 90,
+          "honest": 82.6175,
+          "malicious": 39.319
+        },
+        {
+          "round": 100,
+          "honest": 82.67749999999998,
+          "malicious": 35.992999999999995
+        },
+        {
+          "round": 110,
+          "honest": 86.12799999999997,
+          "malicious": 33.813
+        },
+        {
+          "round": 120,
+          "honest": 86.2105,
+          "malicious": 30.952000000000005
+        },
+        {
+          "round": 130,
+          "honest": 88.54400000000001,
+          "malicious": 31.003000000000004
+        },
+        {
+          "round": 140,
+          "honest": 88.93100000000001,
+          "malicious": 29.028999999999996
+        },
+        {
+          "round": 150,
+          "honest": 90.37650000000001,
+          "malicious": 25.006999999999998
+        },
+        {
+          "round": 160,
+          "honest": 91.8105,
+          "malicious": 25.256
+        },
+        {
+          "round": 170,
+          "honest": 91.10050000000001,
+          "malicious": 24.683
+        },
+        {
+          "round": 180,
+          "honest": 91.3985,
+          "malicious": 29.006
+        },
+        {
+          "round": 190,
+          "honest": 93.5455,
+          "malicious": 25.344
+        },
+        {
+          "round": 200,
+          "honest": 93.94850000000001,
+          "malicious": 24.599
+        },
+        {
+          "round": 210,
+          "honest": 92.185,
+          "malicious": 27.380000000000003
+        },
+        {
+          "round": 220,
+          "honest": 92.27799999999999,
+          "malicious": 26.508999999999997
+        },
+        {
+          "round": 230,
+          "honest": 94.3885,
+          "malicious": 24.235
+        },
+        {
+          "round": 240,
+          "honest": 91.6535,
+          "malicious": 23.37
+        },
+        {
+          "round": 250,
+          "honest": 93.34450000000001,
+          "malicious": 21.330000000000002
+        },
+        {
+          "round": 260,
+          "honest": 90.7085,
+          "malicious": 21.103
+        },
+        {
+          "round": 270,
+          "honest": 87.69250000000001,
+          "malicious": 24.840000000000003
+        },
+        {
+          "round": 280,
+          "honest": 88.55550000000002,
+          "malicious": 29.144
+        },
+        {
+          "round": 290,
+          "honest": 91.07400000000003,
+          "malicious": 25.740999999999996
+        },
+        {
+          "round": 300,
+          "honest": 91.94800000000002,
+          "malicious": 23.350999999999996
+        },
+        {
+          "round": 310,
+          "honest": 91.79400000000001,
+          "malicious": 20.996000000000002
+        },
+        {
+          "round": 320,
+          "honest": 92.83050000000001,
+          "malicious": 20.416000000000004
+        },
+        {
+          "round": 330,
+          "honest": 94.3845,
+          "malicious": 17.494
+        },
+        {
+          "round": 340,
+          "honest": 93.6875,
+          "malicious": 17.218
+        },
+        {
+          "round": 350,
+          "honest": 95.8595,
+          "malicious": 14.655000000000001
+        },
+        {
+          "round": 360,
+          "honest": 95.21199999999997,
+          "malicious": 17.457
+        },
+        {
+          "round": 370,
+          "honest": 94.5725,
+          "malicious": 15.053
+        },
+        {
+          "round": 380,
+          "honest": 93.65350000000002,
+          "malicious": 16.804
+        },
+        {
+          "round": 390,
+          "honest": 92.46249999999999,
+          "malicious": 19.237000000000002
+        },
+        {
+          "round": 400,
+          "honest": 93.85700000000001,
+          "malicious": 17.37
+        },
+        {
+          "round": 410,
+          "honest": 93.037,
+          "malicious": 15.74
+        },
+        {
+          "round": 420,
+          "honest": 95.03550000000001,
+          "malicious": 12.020999999999999
+        },
+        {
+          "round": 430,
+          "honest": 96.6385,
+          "malicious": 11.528
+        },
+        {
+          "round": 440,
+          "honest": 95.758,
+          "malicious": 10.795
+        },
+        {
+          "round": 450,
+          "honest": 95.20750000000001,
+          "malicious": 10.107999999999999
+        },
+        {
+          "round": 460,
+          "honest": 95.57300000000001,
+          "malicious": 7.358
+        },
+        {
+          "round": 470,
+          "honest": 96.16100000000002,
+          "malicious": 6.569
+        },
+        {
+          "round": 480,
+          "honest": 97.475,
+          "malicious": 6.212
+        },
+        {
+          "round": 490,
+          "honest": 97.26100000000001,
+          "malicious": 5.435
+        },
+        {
+          "round": 500,
+          "honest": 96.79050000000001,
+          "malicious": 4.561999999999999
+        },
+        {
+          "round": 510,
+          "honest": 97.518,
+          "malicious": 3.9339999999999997
+        },
+        {
+          "round": 520,
+          "honest": 98.008,
+          "malicious": 3.406
+        },
+        {
+          "round": 530,
+          "honest": 96.61050000000002,
+          "malicious": 3.1959999999999997
+        },
+        {
+          "round": 540,
+          "honest": 95.32550000000002,
+          "malicious": 2.726
+        },
+        {
+          "round": 550,
+          "honest": 95.3785,
+          "malicious": 2.534
+        },
+        {
+          "round": 560,
+          "honest": 95.18900000000002,
+          "malicious": 2.404
+        },
+        {
+          "round": 570,
+          "honest": 94.311,
+          "malicious": 2.3609999999999998
+        },
+        {
+          "round": 580,
+          "honest": 95.36100000000002,
+          "malicious": 2.2840000000000003
+        },
+        {
+          "round": 590,
+          "honest": 95.73250000000002,
+          "malicious": 2.075
+        },
+        {
+          "round": 600,
+          "honest": 94.81750000000001,
+          "malicious": 1.9550000000000005
+        }
+      ]
+    },
+    {
+      "fractionMalveillante": 0.2,
+      "malveillants": 6,
+      "strategie": "camouflee",
+      "total": {
+        "fauxSoumis": 56,
+        "fauxAcceptesPct": 14.3,
+        "vraisSoumis": 544,
+        "vraisRejetesPct": 0.7,
+        "siegesMalveillantsPct": 19.1
+      },
+      "parTiers": [
+        {
+          "fauxSoumis": 25,
+          "fauxAcceptesPct": 8,
+          "vraisSoumis": 175,
+          "vraisRejetesPct": 0.6,
+          "siegesMalveillantsPct": 18.3
+        },
+        {
+          "fauxSoumis": 19,
+          "fauxAcceptesPct": 26.3,
+          "vraisSoumis": 181,
+          "vraisRejetesPct": 0.6,
+          "siegesMalveillantsPct": 19.2
+        },
+        {
+          "fauxSoumis": 12,
+          "fauxAcceptesPct": 8.3,
+          "vraisSoumis": 188,
+          "vraisRejetesPct": 1.1,
+          "siegesMalveillantsPct": 19.7
+        }
+      ],
+      "referenceSansReputationFauxAcceptesPct": 6.8,
+      "reputationFinale": {
+        "round": 600,
+        "honest": 97.82083333333334,
+        "malicious": 87.22166666666665
+      },
+      "soldeMoyenCTI": {
+        "honnetes": 2565,
+        "malveillants": 1608
+      },
+      "timeline": [
+        {
+          "round": 10,
+          "honest": 61.196666666666665,
+          "malicious": 60.4
+        },
+        {
+          "round": 20,
+          "honest": 68.57833333333333,
+          "malicious": 67.88
+        },
+        {
+          "round": 30,
+          "honest": 74.12416666666667,
+          "malicious": 68.26833333333333
+        },
+        {
+          "round": 40,
+          "honest": 79.30458333333333,
+          "malicious": 64.10333333333334
+        },
+        {
+          "round": 50,
+          "honest": 80.97125000000001,
+          "malicious": 70.25833333333334
+        },
+        {
+          "round": 60,
+          "honest": 84.47708333333331,
+          "malicious": 79.07666666666667
+        },
+        {
+          "round": 70,
+          "honest": 87.78249999999997,
+          "malicious": 81.04833333333335
+        },
+        {
+          "round": 80,
+          "honest": 88.83749999999999,
+          "malicious": 77.98833333333333
+        },
+        {
+          "round": 90,
+          "honest": 91.77083333333331,
+          "malicious": 70.98833333333334
+        },
+        {
+          "round": 100,
+          "honest": 92.02625,
+          "malicious": 74.44
+        },
+        {
+          "round": 110,
+          "honest": 93.67083333333333,
+          "malicious": 79.16333333333334
+        },
+        {
+          "round": 120,
+          "honest": 93.86124999999998,
+          "malicious": 80.19833333333334
+        },
+        {
+          "round": 130,
+          "honest": 94.22791666666667,
+          "malicious": 84.00333333333334
+        },
+        {
+          "round": 140,
+          "honest": 93.73333333333333,
+          "malicious": 79.11166666666666
+        },
+        {
+          "round": 150,
+          "honest": 94.70958333333334,
+          "malicious": 78.19833333333334
+        },
+        {
+          "round": 160,
+          "honest": 94.92333333333333,
+          "malicious": 79.245
+        },
+        {
+          "round": 170,
+          "honest": 94.72208333333333,
+          "malicious": 83.24333333333334
+        },
+        {
+          "round": 180,
+          "honest": 96.10166666666667,
+          "malicious": 85.98500000000001
+        },
+        {
+          "round": 190,
+          "honest": 96.09291666666662,
+          "malicious": 83.745
+        },
+        {
+          "round": 200,
+          "honest": 96.38166666666666,
+          "malicious": 81.18333333333334
+        },
+        {
+          "round": 210,
+          "honest": 96.16625,
+          "malicious": 76.38166666666667
+        },
+        {
+          "round": 220,
+          "honest": 95.21500000000002,
+          "malicious": 80.89166666666667
+        },
+        {
+          "round": 230,
+          "honest": 95.18666666666667,
+          "malicious": 84.67999999999999
+        },
+        {
+          "round": 240,
+          "honest": 95.02125,
+          "malicious": 84.78333333333333
+        },
+        {
+          "round": 250,
+          "honest": 95.91958333333332,
+          "malicious": 84.75333333333333
+        },
+        {
+          "round": 260,
+          "honest": 95.63625,
+          "malicious": 88.29833333333333
+        },
+        {
+          "round": 270,
+          "honest": 95.18916666666667,
+          "malicious": 92.60166666666667
+        },
+        {
+          "round": 280,
+          "honest": 95.26958333333333,
+          "malicious": 91.815
+        },
+        {
+          "round": 290,
+          "honest": 94.44,
+          "malicious": 85.71999999999998
+        },
+        {
+          "round": 300,
+          "honest": 95.65541666666667,
+          "malicious": 84.50166666666668
+        },
+        {
+          "round": 310,
+          "honest": 95.71833333333332,
+          "malicious": 85.47500000000001
+        },
+        {
+          "round": 320,
+          "honest": 95.81,
+          "malicious": 82.38166666666666
+        },
+        {
+          "round": 330,
+          "honest": 96.38041666666668,
+          "malicious": 87.19333333333333
+        },
+        {
+          "round": 340,
+          "honest": 96.68624999999999,
+          "malicious": 85.99166666666666
+        },
+        {
+          "round": 350,
+          "honest": 95.77833333333335,
+          "malicious": 87.71833333333332
+        },
+        {
+          "round": 360,
+          "honest": 96.68166666666667,
+          "malicious": 90.18
+        },
+        {
+          "round": 370,
+          "honest": 97.51333333333334,
+          "malicious": 92.74166666666666
+        },
+        {
+          "round": 380,
+          "honest": 97.41791666666666,
+          "malicious": 93.14333333333332
+        },
+        {
+          "round": 390,
+          "honest": 97.03541666666668,
+          "malicious": 91.06833333333333
+        },
+        {
+          "round": 400,
+          "honest": 94.36666666666667,
+          "malicious": 89.84333333333335
+        },
+        {
+          "round": 410,
+          "honest": 96.09208333333335,
+          "malicious": 92.02833333333332
+        },
+        {
+          "round": 420,
+          "honest": 96.87791666666668,
+          "malicious": 92.43
+        },
+        {
+          "round": 430,
+          "honest": 97.68666666666667,
+          "malicious": 93.65666666666668
+        },
+        {
+          "round": 440,
+          "honest": 97.62,
+          "malicious": 81.56666666666666
+        },
+        {
+          "round": 450,
+          "honest": 97.35625,
+          "malicious": 83.58166666666666
+        },
+        {
+          "round": 460,
+          "honest": 97.76291666666667,
+          "malicious": 85.59166666666665
+        },
+        {
+          "round": 470,
+          "honest": 98.38458333333334,
+          "malicious": 85.24666666666667
+        },
+        {
+          "round": 480,
+          "honest": 97.38166666666666,
+          "malicious": 88.045
+        },
+        {
+          "round": 490,
+          "honest": 97.53625,
+          "malicious": 90.55833333333334
+        },
+        {
+          "round": 500,
+          "honest": 97.46958333333335,
+          "malicious": 92.74666666666666
+        },
+        {
+          "round": 510,
+          "honest": 98.10416666666669,
+          "malicious": 85.35666666666667
+        },
+        {
+          "round": 520,
+          "honest": 97.68333333333334,
+          "malicious": 89.08166666666666
+        },
+        {
+          "round": 530,
+          "honest": 98.30916666666667,
+          "malicious": 90.69833333333334
+        },
+        {
+          "round": 540,
+          "honest": 98.73500000000003,
+          "malicious": 92.90833333333335
+        },
+        {
+          "round": 550,
+          "honest": 98.98833333333336,
+          "malicious": 93.69333333333333
+        },
+        {
+          "round": 560,
+          "honest": 98.59333333333335,
+          "malicious": 91.57666666666665
+        },
+        {
+          "round": 570,
+          "honest": 97.36625000000002,
+          "malicious": 93.74666666666666
+        },
+        {
+          "round": 580,
+          "honest": 96.52625000000002,
+          "malicious": 85.99166666666667
+        },
+        {
+          "round": 590,
+          "honest": 97.02416666666669,
+          "malicious": 83.66666666666667
+        },
+        {
+          "round": 600,
+          "honest": 97.82083333333334,
+          "malicious": 87.22166666666665
+        }
+      ]
+    },
+    {
+      "fractionMalveillante": 0.33,
+      "malveillants": 10,
+      "strategie": "camouflee",
+      "total": {
+        "fauxSoumis": 111,
+        "fauxAcceptesPct": 18.9,
+        "vraisSoumis": 489,
+        "vraisRejetesPct": 0.4,
+        "siegesMalveillantsPct": 29.5
+      },
+      "parTiers": [
+        {
+          "fauxSoumis": 34,
+          "fauxAcceptesPct": 14.7,
+          "vraisSoumis": 166,
+          "vraisRejetesPct": 0,
+          "siegesMalveillantsPct": 33.5
+        },
+        {
+          "fauxSoumis": 33,
+          "fauxAcceptesPct": 24.2,
+          "vraisSoumis": 167,
+          "vraisRejetesPct": 0.6,
+          "siegesMalveillantsPct": 28.7
+        },
+        {
+          "fauxSoumis": 44,
+          "fauxAcceptesPct": 18.2,
+          "vraisSoumis": 156,
+          "vraisRejetesPct": 0.6,
+          "siegesMalveillantsPct": 26.3
+        }
+      ],
+      "referenceSansReputationFauxAcceptesPct": 22,
+      "reputationFinale": {
+        "round": 600,
+        "honest": 90.376,
+        "malicious": 79.409
+      },
+      "soldeMoyenCTI": {
+        "honnetes": 2531,
+        "malveillants": 1585
+      },
+      "timeline": [
+        {
+          "round": 10,
+          "honest": 60.815999999999995,
+          "malicious": 61.48
+        },
+        {
+          "round": 20,
+          "honest": 66.107,
+          "malicious": 71.833
+        },
+        {
+          "round": 30,
+          "honest": 73.077,
+          "malicious": 76.203
+        },
+        {
+          "round": 40,
+          "honest": 78.99849999999999,
+          "malicious": 78.81700000000001
+        },
+        {
+          "round": 50,
+          "honest": 80.66999999999999,
+          "malicious": 80.988
+        },
+        {
+          "round": 60,
+          "honest": 85.1655,
+          "malicious": 81.729
+        },
+        {
+          "round": 70,
+          "honest": 88.62849999999999,
+          "malicious": 78.28699999999999
+        },
+        {
+          "round": 80,
+          "honest": 91.23349999999998,
+          "malicious": 75.929
+        },
+        {
+          "round": 90,
+          "honest": 91.67999999999999,
+          "malicious": 78.119
+        },
+        {
+          "round": 100,
+          "honest": 93.415,
+          "malicious": 81.81200000000001
+        },
+        {
+          "round": 110,
+          "honest": 92.98749999999998,
+          "malicious": 85.75399999999999
+        },
+        {
+          "round": 120,
+          "honest": 94.23649999999999,
+          "malicious": 78.784
+        },
+        {
+          "round": 130,
+          "honest": 93.771,
+          "malicious": 79.74100000000001
+        },
+        {
+          "round": 140,
+          "honest": 94.3005,
+          "malicious": 82.08000000000001
+        },
+        {
+          "round": 150,
+          "honest": 95.523,
+          "malicious": 74.721
+        },
+        {
+          "round": 160,
+          "honest": 96.75250000000001,
+          "malicious": 76.46799999999999
+        },
+        {
+          "round": 170,
+          "honest": 97.54599999999999,
+          "malicious": 71.05600000000001
+        },
+        {
+          "round": 180,
+          "honest": 98.243,
+          "malicious": 71.535
+        },
+        {
+          "round": 190,
+          "honest": 98.18599999999999,
+          "malicious": 71.599
+        },
+        {
+          "round": 200,
+          "honest": 98.417,
+          "malicious": 67.43499999999999
+        },
+        {
+          "round": 210,
+          "honest": 97.5825,
+          "malicious": 71.01600000000002
+        },
+        {
+          "round": 220,
+          "honest": 97.3215,
+          "malicious": 76.98600000000002
+        },
+        {
+          "round": 230,
+          "honest": 97.94200000000001,
+          "malicious": 80.548
+        },
+        {
+          "round": 240,
+          "honest": 98.18800000000002,
+          "malicious": 81.80100000000002
+        },
+        {
+          "round": 250,
+          "honest": 95.28900000000002,
+          "malicious": 84.92600000000002
+        },
+        {
+          "round": 260,
+          "honest": 94.58350000000003,
+          "malicious": 77.971
+        },
+        {
+          "round": 270,
+          "honest": 95.72550000000003,
+          "malicious": 78.436
+        },
+        {
+          "round": 280,
+          "honest": 94.15650000000002,
+          "malicious": 81.982
+        },
+        {
+          "round": 290,
+          "honest": 95.66050000000001,
+          "malicious": 84.657
+        },
+        {
+          "round": 300,
+          "honest": 96.66100000000002,
+          "malicious": 81.239
+        },
+        {
+          "round": 310,
+          "honest": 96.62600000000002,
+          "malicious": 77.939
+        },
+        {
+          "round": 320,
+          "honest": 97.656,
+          "malicious": 76.527
+        },
+        {
+          "round": 330,
+          "honest": 98.248,
+          "malicious": 77.536
+        },
+        {
+          "round": 340,
+          "honest": 94.94700000000003,
+          "malicious": 80.89
+        },
+        {
+          "round": 350,
+          "honest": 94.58600000000001,
+          "malicious": 84.40100000000001
+        },
+        {
+          "round": 360,
+          "honest": 93.17850000000001,
+          "malicious": 88.06700000000001
+        },
+        {
+          "round": 370,
+          "honest": 94.14750000000001,
+          "malicious": 85.865
+        },
+        {
+          "round": 380,
+          "honest": 92.82650000000001,
+          "malicious": 88.08099999999999
+        },
+        {
+          "round": 390,
+          "honest": 92.6695,
+          "malicious": 85.774
+        },
+        {
+          "round": 400,
+          "honest": 91.04,
+          "malicious": 82.396
+        },
+        {
+          "round": 410,
+          "honest": 92.0475,
+          "malicious": 84.45599999999999
+        },
+        {
+          "round": 420,
+          "honest": 93.69949999999999,
+          "malicious": 83.149
+        },
+        {
+          "round": 430,
+          "honest": 92.6245,
+          "malicious": 84.82999999999998
+        },
+        {
+          "round": 440,
+          "honest": 93.612,
+          "malicious": 73.66199999999999
+        },
+        {
+          "round": 450,
+          "honest": 91.00149999999998,
+          "malicious": 76.627
+        },
+        {
+          "round": 460,
+          "honest": 90.33,
+          "malicious": 75.72
+        },
+        {
+          "round": 470,
+          "honest": 93.27349999999998,
+          "malicious": 75.66900000000001
+        },
+        {
+          "round": 480,
+          "honest": 93.77250000000001,
+          "malicious": 73.83900000000001
+        },
+        {
+          "round": 490,
+          "honest": 93.30949999999999,
+          "malicious": 73.70500000000001
+        },
+        {
+          "round": 500,
+          "honest": 94.56450000000001,
+          "malicious": 69.487
+        },
+        {
+          "round": 510,
+          "honest": 94.75399999999999,
+          "malicious": 70.519
+        },
+        {
+          "round": 520,
+          "honest": 96.262,
+          "malicious": 68.36
+        },
+        {
+          "round": 530,
+          "honest": 96.1075,
+          "malicious": 62.181
+        },
+        {
+          "round": 540,
+          "honest": 96.94300000000001,
+          "malicious": 67.03999999999999
+        },
+        {
+          "round": 550,
+          "honest": 96.94050000000001,
+          "malicious": 72.959
+        },
+        {
+          "round": 560,
+          "honest": 95.5355,
+          "malicious": 74.90299999999999
+        },
+        {
+          "round": 570,
+          "honest": 93.77000000000001,
+          "malicious": 70.39200000000001
+        },
+        {
+          "round": 580,
+          "honest": 92.31850000000003,
+          "malicious": 75.624
+        },
+        {
+          "round": 590,
+          "honest": 92.5305,
+          "malicious": 80.20599999999999
+        },
+        {
+          "round": 600,
+          "honest": 90.376,
+          "malicious": 79.409
+        }
+      ]
+    }
+  ]
+}

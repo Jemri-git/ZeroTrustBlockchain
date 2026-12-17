@@ -1,0 +1,115 @@
+# Réseau de laboratoire CTI-Chain : 4 validateurs Besu (QBFT), 1 nœud IPFS privé et Keycloak
+# (identité des utilisateurs des organisations, realm « cti-chain »).
+# Prérequis : python network/setup_network.py (génère genesis.json, nodes/, .env, ipfs/swarm.key)
+#
+# Chaque nœud représente une organisation (banque, hôpital, télécom, CERT). En laboratoire
+# ils tournent sur la même machine : l'indépendance réelle des opérateurs n'est pas démontrée.
+
+x-besu: &besu
+  image: ${BESU_IMAGE}
+  restart: unless-stopped
+  entrypoint:
+    - /opt/besu/bin/besu
+    - --genesis-file=/config/genesis.json
+    - --data-path=/opt/besu/data
+    - --node-private-key-file=/opt/besu/keys/key
+    - --min-gas-price=0
+    - --rpc-http-enabled
+    - --rpc-http-api=ETH,NET,WEB3,QBFT,ADMIN,TXPOOL
+    - --rpc-http-host=0.0.0.0
+    - --rpc-http-cors-origins=*
+    - --host-allowlist=*
+    - --rpc-ws-enabled
+    - --rpc-ws-host=0.0.0.0
+    - --p2p-port=30303
+    - --bootnodes=${BOOTNODE}
+    - --logging=INFO
+
+services:
+  besu-bank:
+    <<: *besu
+    container_name: cti-besu-bank
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/node1:/opt/besu/keys:ro
+      - besu-bank:/opt/besu/data
+    ports: ["8545:8545", "8546:8546"]
+    networks: { cti: { ipv4_address: 172.28.0.11 } }
+
+  besu-hospital:
+    <<: *besu
+    container_name: cti-besu-hospital
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/node2:/opt/besu/keys:ro
+      - besu-hospital:/opt/besu/data
+    ports: ["8555:8545"]
+    networks: { cti: { ipv4_address: 172.28.0.12 } }
+
+  besu-telecom:
+    <<: *besu
+    container_name: cti-besu-telecom
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/node3:/opt/besu/keys:ro
+      - besu-telecom:/opt/besu/data
+    ports: ["8565:8545"]
+    networks: { cti: { ipv4_address: 172.28.0.13 } }
+
+  besu-cert:
+    <<: *besu
+    container_name: cti-besu-cert
+    volumes:
+      - ./genesis.json:/config/genesis.json:ro
+      - ./nodes/node4:/opt/besu/keys:ro
+      - besu-cert:/opt/besu/data
+    ports: ["8575:8545"]
+    networks: { cti: { ipv4_address: 172.28.0.14 } }
+
+  ipfs:
+    image: ipfs/kubo:v0.32.1
+    container_name: cti-ipfs
+    restart: unless-stopped
+    environment:
+      LIBP2P_FORCE_PNET: "1"     # refuse tout pair hors de l'essaim privé
+      IPFS_PROFILE: server
+    volumes:
+      - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
+      - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
+      - ipfs-data:/data/ipfs
+    ports:
+      - "127.0.0.1:5001:5001"   # API, accessible uniquement depuis la machine
+    networks: { cti: { ipv4_address: 172.28.0.20 } }
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.7.5
+    container_name: cti-keycloak
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?lancer network/setup_keycloak.py}
+      # Émetteur fixe des jetons : les agents le vérifient
+      KC_HOSTNAME: http://127.0.0.1:8080
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak/cti-chain-realm.json:/opt/keycloak/data/import/cti-chain-realm.json:ro
+      - keycloak-data:/opt/keycloak/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: { cti: { ipv4_address: 172.28.0.30 } }
+
+volumes:
+  besu-bank:
+  besu-hospital:
+  besu-telecom:
+  besu-cert:
+  ipfs-data:
+  keycloak-data:
+
+networks:
+  cti:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24

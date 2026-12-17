@@ -1,0 +1,40 @@
+{
+  "operations": {
+    "ParticipantRegistry.requestMembership": 205176,
+    "ParticipantRegistry.approve": 106188,
+    "CTIRegistry.submitIntel (5 membres, tirage de 3 relecteurs)": 716983,
+    "AccessManager.deliverKey (enveloppe 125 octets)": 153292,
+    "ValidationManager.vote": 59724,
+    "ValidationManager.vote (dernier vote + clôture, réputation, récompenses)": 386984,
+    "AccessManager.requestAccess (AMBER, paiement de 5 CTI)": 113302,
+    "ValidationManager.finalize (après échéance, aucun vote)": 96456,
+    "AccessManager.publishClearKey": 83210,
+    "CTIRegistry.revoke": 32815
+  },
+  "deploiement": {
+    "participants": 1323938,
+    "reputation": 654819,
+    "token": 835354,
+    "registry": 1400775,
+    "validation": 2216290,
+    "access": 1457675
+  },
+  "submitSelonTaille": [
+    {
+      "membres": 5,
+      "gasMoyen": 682581
+    },
+    {
+      "membres": 10,
+      "gasMoyen": 754886
+    },
+    {
+      "membres": 20,
+      "gasMoyen": 884340
+    },
+    {
+      "membres": 40,
+      "gasMoyen": 1116370
+    }
+  ]
+}

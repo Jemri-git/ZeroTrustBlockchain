@@ -1,0 +1,21 @@
+# Dépendances et artefacts
+node_modules/
+contracts/artifacts/
+contracts/cache/
+contracts/coverage/
+contracts/coverage.json
+dashboard/dist/
+agent/.venv/
+__pycache__/
+.pytest_cache/
+
+# Secrets et données du laboratoire (clés générées localement)
+network/accounts.json
+network/consortium.key
+network/.env
+network/nodes/
+network/generated/
+network/genesis.json
+network/ipfs/swarm.key
+agent/data/
+contracts/deployments/
