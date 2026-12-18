@@ -25,6 +25,15 @@ class IPFSClient:
         r.raise_for_status()
         return r.content
 
+    def pin(self, cid: str) -> None:
+        """Épingle un paquet sur ce nœud : il en garde une copie et la sert aux autres nœuds."""
+        r = self._http.post(f"{self.api}/pin/add", params={"arg": cid})
+        r.raise_for_status()
+
+    def is_pinned(self, cid: str) -> bool:
+        r = self._http.post(f"{self.api}/pin/ls", params={"arg": cid, "type": "recursive"})
+        return r.status_code == 200 and cid in r.json().get("Keys", {})
+
     def is_up(self) -> bool:
         try:
             return self._http.post(f"{self.api}/id", timeout=3).status_code == 200

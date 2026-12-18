@@ -1,0 +1,155 @@
+# Deux instances MISP de laboratoire : Banque (http://127.0.0.1:8091) et Hôpital (http://127.0.0.1:8092).
+# Facultatif : CTI-Chain fonctionne sans MISP. À lancer avec : python network/misp/setup_misp.py
+#
+# Pour tenir sur un PC, les deux instances partagent un serveur MariaDB et un serveur Valkey, mais
+# chacune a sa base, son index de cache, ses fichiers et ses clés. Elles ne se synchronisent pas
+# entre elles : les renseignements passent uniquement par CTI-Chain.
+
+name: cti-misp
+
+x-core: &core
+  image: ghcr.io/misp/misp-docker/misp-core:v2.5.54
+  restart: unless-stopped
+  mem_limit: 800m
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  cap_add: [AUDIT_WRITE]
+  # Un arrêt pendant l'écriture d'un réglage laisse une copie config.backup.php que MISP passerait
+  # en lecture seule au démarrage, ce qui bloque tous les réglages suivants : on la garde modifiable.
+  entrypoint: ["bash", "-c", "chmod -f 0770 /var/www/MISP/app/Config/config.backup.php; exec /entrypoint.sh"]
+  healthcheck:
+    test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/9002"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 1500s     # premier démarrage : création de la base, 10 min ou plus
+
+x-core-env: &core-env
+  MYSQL_HOST: db
+  MYSQL_USER: misp
+  MYSQL_PASSWORD: ${MISP_DB_PASSWORD:?lancer network/misp/setup_misp.py}
+  REDIS_PASSWORD: ${MISP_REDIS_PASSWORD}
+  DISABLE_PRINTING_PLAINTEXT_CREDENTIALS: "true"
+  AUTOCONF_GPG: "false"
+  DISABLE_IPV6: "true"
+  # Peu de processus : suffisant pour une démonstration
+  WORKERS: "1"
+  PHP_FCGI_CHILDREN: "3"
+  PHP_FCGI_START_SERVERS: "1"
+  PHP_MEMORY_LIMIT: 512M
+
+x-web: &web
+  image: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54
+  restart: unless-stopped
+  mem_limit: 128m
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  tmpfs:
+    - /etc/nginx/conf.d:mode=0755,uid=101,gid=101
+    - /var/cache/nginx:mode=0755,uid=101,gid=101
+    - /tmp:mode=1777
+
+services:
+  db:
+    image: ghcr.io/mariadb/mariadb:10.11
+    container_name: cti-misp-db
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MISP_DB_ROOT_PASSWORD}
+      MYSQL_USER: misp
+      MYSQL_PASSWORD: ${MISP_DB_PASSWORD}
+      MYSQL_DATABASE: misp_bank
+    command: --innodb-buffer-pool-size=128M --innodb-log-file-size=48M --performance-schema=OFF
+    volumes:
+      - ./init-db.sql:/docker-entrypoint-initdb.d/10-hospital.sql:ro
+      - misp-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  redis:
+    image: ghcr.io/valkey-io/valkey:7.2
+    container_name: cti-misp-redis
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      REDISCLI_AUTH: ${MISP_REDIS_PASSWORD}
+    command: ["valkey-server", "--requirepass", "${MISP_REDIS_PASSWORD}", "--save", ""]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  misp-bank:
+    <<: *core
+    container_name: cti-misp-bank
+    environment:
+      <<: *core-env
+      BASE_URL: http://127.0.0.1:8091
+      MYSQL_DATABASE: misp_bank
+      ADMIN_EMAIL: admin@banque.example
+      ADMIN_ORG: Banque
+      ADMIN_PASSWORD: ${MISP_BANK_ADMIN_PASSWORD}
+      ADMIN_KEY: ${MISP_BANK_ADMIN_KEY}
+      MISP_REDIS_DATABASE: "13"
+      BACKGROUND_JOBS_REDIS_DATABASE: "1"
+      ZEROMQ_REDIS_DATABASE: "1"
+      PHP_REDIS_SESSION_PREFIX: "bank:"
+    volumes:
+      - bank-config:/var/www/MISP/app/Config
+      - bank-files:/var/www/MISP/app/files
+
+  misp-bank-web:
+    <<: *web
+    container_name: cti-misp-bank-web
+    depends_on:
+      misp-bank: { condition: service_healthy }
+    environment:
+      BASE_URL: http://127.0.0.1:8091
+      FASTCGI_LISTEN: misp-bank:9002
+      FASTCGI_LISTEN_STATUS: misp-bank:9003
+    ports: ["127.0.0.1:8091:8080"]
+
+  misp-hospital:
+    <<: *core
+    container_name: cti-misp-hospital
+    environment:
+      <<: *core-env
+      BASE_URL: http://127.0.0.1:8092
+      MYSQL_DATABASE: misp_hospital
+      ADMIN_EMAIL: admin@hopital.example
+      ADMIN_ORG: Hopital
+      ADMIN_PASSWORD: ${MISP_HOSPITAL_ADMIN_PASSWORD}
+      ADMIN_KEY: ${MISP_HOSPITAL_ADMIN_KEY}
+      MISP_REDIS_DATABASE: "14"
+      BACKGROUND_JOBS_REDIS_DATABASE: "2"
+      ZEROMQ_REDIS_DATABASE: "2"
+      PHP_REDIS_SESSION_PREFIX: "hospital:"
+    volumes:
+      - hospital-config:/var/www/MISP/app/Config
+      - hospital-files:/var/www/MISP/app/files
+
+  misp-hospital-web:
+    <<: *web
+    container_name: cti-misp-hospital-web
+    depends_on:
+      misp-hospital: { condition: service_healthy }
+    environment:
+      BASE_URL: http://127.0.0.1:8092
+      FASTCGI_LISTEN: misp-hospital:9002
+      FASTCGI_LISTEN_STATUS: misp-hospital:9003
+    ports: ["127.0.0.1:8092:8080"]
+
+volumes:
+  misp-db:
+  bank-config:
+  bank-files:
+  hospital-config:
+  hospital-files:

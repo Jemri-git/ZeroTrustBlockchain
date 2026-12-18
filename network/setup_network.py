@@ -1,4 +1,4 @@
-"""Génère le réseau de laboratoire CTI-Chain : 4 nœuds Besu (QBFT) et un nœud IPFS privé.
+"""Génère le réseau de laboratoire CTI-Chain : 4 nœuds Besu (QBFT) et l'essaim IPFS privé (4 nœuds).
 
 Étapes :
   1. comptes de démonstration (coordinateur + 5 organisations) -> accounts.json

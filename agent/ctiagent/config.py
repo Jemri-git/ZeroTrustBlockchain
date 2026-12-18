@@ -5,7 +5,8 @@ coordinateur est lue dans network/accounts.json (généré par setup_network.py)
 organisation inscrite avec « ctiagent join » a son compte dans agent/data/<role>/account.json.
 Variables d'environnement reconnues : CTI_ROLE, CTI_RPC_URL, CTI_IPFS_URL,
 CTI_DEPLOYMENT, CTI_ACCOUNTS, CTI_CONSORTIUM_KEY_FILE, CTI_DATA_DIR,
-CTI_MISP_URL, CTI_MISP_KEY, CTI_ABUSECH_KEY (Auth-Key abuse.ch, pour URLhaus),
+CTI_MISP_URL, CTI_MISP_KEY (sinon network/misp/agents.json, écrit par setup_misp.py),
+CTI_ABUSECH_KEY (Auth-Key abuse.ch, pour URLhaus),
 CTI_COORDINATOR_URL (agent du coordinateur : dossiers d'adhésion et annuaire),
 CTI_AUTH (keycloak par défaut, ou local), CTI_KEYCLOAK_URL, CTI_KEYCLOAK_REALM.
 """
@@ -26,6 +27,15 @@ DEFAULT_RPC = {
     "telecom": "http://127.0.0.1:8565",
     "cert": "http://127.0.0.1:8575",
     "mallory": "http://127.0.0.1:8545",
+}
+# Nœud IPFS de chaque organisation (même répartition que les nœuds Besu).
+DEFAULT_IPFS = {
+    "admin": "http://127.0.0.1:5001",
+    "bank": "http://127.0.0.1:5001",
+    "hospital": "http://127.0.0.1:5011",
+    "telecom": "http://127.0.0.1:5021",
+    "cert": "http://127.0.0.1:5031",
+    "mallory": "http://127.0.0.1:5001",
 }
 DEFAULT_PORTS = {"admin": 8100, "bank": 8101, "hospital": 8102, "telecom": 8103, "cert": 8104, "mallory": 8105}
 
@@ -65,6 +75,12 @@ def joined_roles() -> list[str]:
     return sorted(p.parent.name for p in data_root().glob("*/account.json"))
 
 
+def _misp_access(role: str) -> dict:
+    """URL et clé d'API du MISP de l'organisation ; vide si elle n'en a pas."""
+    path = ROOT / "network" / "misp" / "agents.json"
+    return json.loads(path.read_text(encoding="utf-8")).get(role, {}) if path.exists() else {}
+
+
 def load_settings(role: str | None = None) -> Settings:
     role = role or os.environ.get("CTI_ROLE", "bank")
     accounts = {a["role"]: a for a in load_accounts()}
@@ -78,18 +94,19 @@ def load_settings(role: str | None = None) -> Settings:
     key_file = Path(os.environ.get("CTI_CONSORTIUM_KEY_FILE", ROOT / "network" / "consortium.key"))
     data_dir = data_root() / role
     data_dir.mkdir(parents=True, exist_ok=True)
+    misp = _misp_access(role)
     return Settings(
         role=role,
         name=acct["name"],
         address=acct["address"],
         private_key=acct["privateKey"],
         rpc_url=os.environ.get("CTI_RPC_URL", acct.get("rpcUrl") or DEFAULT_RPC.get(role, DEFAULT_RPC["admin"])),
-        ipfs_url=os.environ.get("CTI_IPFS_URL", "http://127.0.0.1:5001"),
+        ipfs_url=os.environ.get("CTI_IPFS_URL", acct.get("ipfsUrl") or DEFAULT_IPFS.get(role, DEFAULT_IPFS["admin"])),
         deployment_file=Path(os.environ.get("CTI_DEPLOYMENT", ROOT / "contracts" / "deployments" / "besu.json")),
         consortium_key=bytes.fromhex(key_file.read_text().strip()),
         data_dir=data_dir,
-        misp_url=os.environ.get("CTI_MISP_URL"),
-        misp_key=os.environ.get("CTI_MISP_KEY"),
+        misp_url=os.environ.get("CTI_MISP_URL", misp.get("url")),
+        misp_key=os.environ.get("CTI_MISP_KEY", misp.get("key")),
         abusech_key=os.environ.get("CTI_ABUSECH_KEY"),
         port=acct.get("port") or DEFAULT_PORTS.get(role),
         coordinator_url=os.environ.get("CTI_COORDINATOR_URL", "http://127.0.0.1:8100"),

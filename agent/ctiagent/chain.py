@@ -12,9 +12,10 @@ import requests
 from requests.adapters import HTTPAdapter
 from web3 import Web3
 from web3.exceptions import ContractCustomError, ContractLogicError
+from web3.middleware import ExtraDataToPOAMiddleware
 
 TLP_NAMES = ["CLEAR", "GREEN", "AMBER", "RED"]
-STATUS_NAMES = ["None", "PendingReview", "Validated", "Rejected", "Revoked"]
+STATUS_NAMES = ["None", "PendingReview", "Validated", "Rejected", "Revoked", "Inconclusive"]
 
 
 class ChainError(Exception):
@@ -38,6 +39,9 @@ def _rpc_session() -> requests.Session:
 class Chain:
     def __init__(self, rpc_url: str, deployment_file: Path, private_key: str):
         self.w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 30}, session=_rpc_session()))
+        # Les blocs QBFT portent les signatures des validateurs dans extraData : sans ce réglage,
+        # web3 refuse de lire un bloc (horodatage utilisé pour l'échéance des votes).
+        self.w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
         self.deployment = json.loads(Path(deployment_file).read_text(encoding="utf-8"))
         self.account = Account.from_key(private_key)
         self.address = self.account.address
@@ -80,7 +84,9 @@ class Chain:
                 )
             except (ContractCustomError, ContractLogicError) as e:
                 raise ChainError(self._decode(e)) from e
-            tx["gas"] = int(tx["gas"] * 1.3) + 50_000
+            # Plancher large (le gas est gratuit sur ce réseau) : entre l'estimation et l'inclusion, un
+            # autre vote peut rendre celui-ci décisif, et il exécute alors aussi la décision finale.
+            tx["gas"] = max(int(tx["gas"] * 1.3) + 50_000, 2_000_000)
             signed = self.account.sign_transaction(tx)
             tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
             receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)

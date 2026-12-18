@@ -59,6 +59,19 @@ def signer_of(dossier: dict, signature: str) -> str:
     return Account.recover_message(msg, signature=signature)
 
 
+VOTES_PREFIX = "CTI-Chain : lecture des votes d'adhésion "
+
+
+def sign_votes_request(private_key: str, at: int) -> str:
+    """Un membre prouve son identité au coordinateur pour lire le nom des organisations soumises au vote."""
+    msg = encode_defunct(text=VOTES_PREFIX + str(at))
+    return "0x" + Account.sign_message(msg, private_key).signature.hex().removeprefix("0x")
+
+
+def votes_request_signer(at: int, signature: str) -> str:
+    return Account.recover_message(encode_defunct(text=VOTES_PREFIX + str(at)), signature=signature)
+
+
 class DossierStore:
     """Dossiers reçus et journal des décisions, chez le coordinateur uniquement."""
 

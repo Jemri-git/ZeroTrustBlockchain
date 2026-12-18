@@ -16,7 +16,10 @@ async function main() {
     return c;
   };
 
-  const participants = await deploy("ParticipantRegistry", admin.address);
+  // Adhésion : fondateurs admis par le coordinateur seul, puis vote des membres (7 jours par défaut)
+  const founders = Number(process.env.FOUNDER_LIMIT || 5);
+  const votePeriod = Number(process.env.MEMBER_VOTE_SECONDS || 7 * 24 * 3600);
+  const participants = await deploy("ParticipantRegistry", admin.address, founders, votePeriod);
   const reputation = await deploy("ReputationManager", admin.address);
   const token = await deploy("CTIToken", admin.address);
   const registry = await deploy("CTIRegistry", admin.address, await participants.getAddress());
@@ -51,6 +54,8 @@ async function main() {
     ).wait();
     console.log(`  fenêtre de relecture : ${window} s`);
   }
+
+  console.log(`  membres fondateurs : ${founders} | durée d'un vote d'adhésion : ${votePeriod} s`);
 
   const contracts = { participants, reputation, token, registry, validation, access };
   const names = {

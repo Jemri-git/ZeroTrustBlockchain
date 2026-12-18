@@ -28,7 +28,7 @@ from .chain import ChainError
 from .config import load_settings
 from .crypto import IntegrityError
 from .service import Agent, NoKeyYet
-from .sources import FeedError, from_feed, from_misp_event
+from .sources import FeedError, MispError, from_feed, from_misp_event
 from .stix_utils import IOC
 
 log = logging.getLogger("ctiagent")
@@ -79,6 +79,15 @@ class DecisionIn(BaseModel):
     contributor: bool = True
     reviewer: bool = True
     consumer: bool = True
+
+
+class MemberVoteIn(BaseModel):
+    support: bool
+
+
+class VotesRequestIn(BaseModel):
+    at: int
+    signature: str = Field(max_length=200)
 
 
 def create_app(role: str | None = None) -> FastAPI:
@@ -207,7 +216,20 @@ def create_app(role: str | None = None) -> FastAPI:
 
     @app.get("/organizations")
     def organizations(_: Session = need("read")):
-        return agent.organizations()
+        return {"foundingOpen": agent.founding_open, "organizations": agent.organizations()}
+
+    # Appelé par l'agent d'un membre, authentifié par la signature de son compte
+    @app.post("/organizations/votes")
+    def ballots_for(body: VotesRequestIn):
+        return agent.ballots_for(body.at, body.signature)
+
+    @app.get("/membership/votes")
+    def open_votes(_: Session = need("read")):
+        return agent.open_votes()
+
+    @app.post("/membership/votes/{account}")
+    def vote_on_member(account: str, body: MemberVoteIn, _: Session = need("membership")):
+        return agent.vote_on_member(account, body.support)
 
     @app.get("/organizations/history")
     def membership_history(_: Session = need("read")):
@@ -267,7 +289,7 @@ def create_app(role: str | None = None) -> FastAPI:
     def to_misp(intel_id: int, _: Session = need("misp")):
         try:
             return agent.import_to_misp(intel_id)
-        except RuntimeError as e:
+        except MispError as e:
             raise HTTPException(400, str(e))
 
     @app.post("/sources/feed")
@@ -281,9 +303,12 @@ def create_app(role: str | None = None) -> FastAPI:
     @app.post("/sources/misp")
     def misp(body: MispIn, _: Session = need("publish")):
         if not (agent.s.misp_url and agent.s.misp_key):
-            raise HTTPException(400, "MISP non configuré (CTI_MISP_URL / CTI_MISP_KEY)")
-        title, iocs = from_misp_event(agent.s.misp_url, agent.s.misp_key, body.eventId)
-        return {"title": title, "iocs": [i.__dict__ for i in iocs]}
+            raise HTTPException(400, "cette organisation n'a pas d'instance MISP configurée")
+        try:
+            title, iocs, tlp = from_misp_event(agent.s.misp_url, agent.s.misp_key, body.eventId)
+        except MispError as e:
+            raise HTTPException(400, str(e))
+        return {"title": title, "iocs": [i.__dict__ for i in iocs], "tlp": tlp}
 
     app.state.agent = agent
     return app

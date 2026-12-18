@@ -163,3 +163,126 @@ def test_users_sessions_and_profiles(tmp_path):
         store.login("alice", "mauvais")
     with pytest.raises(LoginLocked):
         store.login("alice", "mot-de-passe-long")
+
+
+# ------------------------------------------------------------------ MISP (sans réseau)
+
+def _misp_event(distribution=1):
+    from pymisp import MISPEvent
+
+    ev = MISPEvent()
+    ev.info = "Campagne"
+    ev.distribution = distribution
+    return ev
+
+
+def test_misp_event_keeps_only_shareable_attributes_and_strictest_tlp():
+    from ctiagent.sources import parse_misp_event
+
+    ev = _misp_event()
+    ev.add_tag("tlp:green")
+    ev.add_attribute("domain", "phish.example-bad.com", to_ids=True, distribution=5).add_tag("tlp:amber")
+    ev.add_attribute("ip-dst", "198.51.100.7", to_ids=True, distribution=0).add_tag("tlp:red")  # interne
+    ev.add_attribute("url", "http://contexte.example.com", to_ids=False)  # contexte, pas un IoC
+    title, iocs, tlp = parse_misp_event(ev)
+    assert title == "Campagne" and [i.value for i in iocs] == ["phish.example-bad.com"]
+    assert tlp == "AMBER"  # le RED de l'attribut écarté ne compte pas
+
+
+def test_misp_event_restricted_to_own_organisation_is_refused():
+    from ctiagent.sources import MispError, parse_misp_event
+
+    ev = _misp_event(distribution=0)
+    ev.add_attribute("domain", "phish.example-bad.com", to_ids=True, distribution=5)
+    with pytest.raises(MispError, match="limitée à votre organisation"):
+        parse_misp_event(ev)
+    with pytest.raises(MispError, match="aucun indicateur"):
+        parse_misp_event(_misp_event())
+
+
+def test_package_keys_are_shared_between_processes(tmp_path):
+    """Deux processus de la même organisation : aucune clé perdue, et chacun voit celles de l'autre."""
+    from ctiagent.service import Agent
+
+    def agent():
+        a = Agent.__new__(Agent)  # sans réseau : seul le stockage des clés est testé
+        a._keys_file = tmp_path / "package_keys.json"
+        a._keys = a._read_keys()
+        return a
+
+    first, second = agent(), agent()
+    first._save_package_key(1, b"\x01" * 32)
+    second._save_package_key(2, b"\x02" * 32)  # ne doit pas effacer la clé 1
+    assert first._own_key(2) == "02" * 32       # relue sans redémarrer
+    assert agent()._keys == {"1": "01" * 32, "2": "02" * 32}
+    assert first._own_key(3) is None
+
+
+def test_join_form_is_checked_before_anything_is_created(tmp_path, monkeypatch):
+    """Nom déjà pris, champs invalides ou coordinateur absent : aucun compte n'est créé."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from ctiagent import joining
+
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([
+        {"role": r, "name": n, "address": "0x" + "0" * 40, "privateKey": "0x" + "1" * 64}
+        for r, n in (("admin", "Coordinateur"), ("hospital", "Hôpital"))]), encoding="utf-8")
+    (tmp_path / "consortium.key").write_text("00" * 32)
+    monkeypatch.setenv("CTI_ACCOUNTS", str(accounts))
+    monkeypatch.setenv("CTI_CONSORTIUM_KEY_FILE", str(tmp_path / "consortium.key"))
+    monkeypatch.setenv("CTI_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CTI_COORDINATOR_URL", "http://127.0.0.1:9")  # personne n'y répond
+    monkeypatch.setattr(joining, "Users", lambda *a: pytest.fail("aucun compte ne doit être créé"))
+    client = TestClient(joining.create_welcome_app(spawn=lambda role: pytest.fail("aucun agent à lancer")))
+    ok = {"name": "Assurance Atlas", "contact": "soc@atlas.example", "login": "atlas.resp", "password": "x" * 12}
+
+    assert client.post("/join", json=ok | {"name": "HOPITAL"}).status_code == 409
+    assert client.post("/join", json=ok | {"name": "../x"}).status_code in (400, 503)
+    assert client.post("/join", json=ok | {"contact": "pas un email"}).status_code == 422
+    assert client.post("/join", json=ok | {"password": "court"}).status_code == 422
+    assert client.post("/join", json=ok).status_code == 503
+    assert joining.joined_roles() == []
+
+
+def test_failed_join_leaves_the_name_available(tmp_path, monkeypatch):
+    """Le dossier n'est pas arrivé : compte utilisateur retiré, clés conservées, nouvel essai possible."""
+    from ctiagent import joining
+
+    monkeypatch.setenv("CTI_DATA_DIR", str(tmp_path))
+    folder = tmp_path / "atlas"
+    folder.mkdir()
+    for name in ("account.json", "dossier.json", "encryption_key.pem"):
+        (folder / name).write_text(name)
+    assert joining.joined_roles() == ["atlas"]
+    joining._set_aside("atlas")
+    assert joining.joined_roles() == []
+    assert sorted(p.read_text() for p in folder.iterdir()) == ["account.json", "dossier.json", "encryption_key.pem"]
+
+
+def test_votes_are_readable_by_active_members_only():
+    """Le coordinateur ne donne le nom des candidates qu'à un membre actif, sur demande signée et récente."""
+    import time
+
+    from eth_account import Account
+
+    from ctiagent import membership
+    from ctiagent.service import Agent
+
+    member, stranger = Account.create(), Account.create()
+    class OfflineCoordinator(Agent):  # sans réseau
+        dossiers = type("D", (), {"decisions": staticmethod(lambda: [])})()
+
+    coord = OfflineCoordinator.__new__(OfflineCoordinator)
+    coord._is_coord = True
+    coord.participant = lambda a=None: {"status": "Active" if a == member.address else "Pending"}
+    coord.chain = type("C", (), {"call": staticmethod(lambda *a: [])})()
+    now = int(time.time())
+    assert coord.ballots_for(now, membership.sign_votes_request(member.key, now)) == []
+    for at, signature in [(now, membership.sign_votes_request(stranger.key, now)),
+                          (now - 600, membership.sign_votes_request(member.key, now - 600)),
+                          (now, membership.sign_votes_request(member.key, now - 1)), (now, "0x00")]:
+        with pytest.raises(PermissionError):
+            coord.ballots_for(at, signature)

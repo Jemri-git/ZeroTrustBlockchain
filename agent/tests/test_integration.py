@@ -232,3 +232,68 @@ def test_keycloak_tokens_and_organisation(monkeypatch):
     finally:
         for login in logins.values():
             admin.remove_user(login)
+
+
+def test_packages_are_replicated_on_the_readers_ipfs_nodes(agents):
+    """Chaque organisation a son nœud IPFS : un relecteur qui a vérifié un paquet en garde une copie."""
+    bank = agents["bank"]
+    res = bank.publish(_unique_iocs(2), tlp="GREEN", title="Réplication IPFS")
+    cid = bank.chain.intel(res["intelId"])["cid"]
+    assert bank.ipfs.is_pinned(cid)
+
+    _review(agents, bank, res, approve=True)
+    by_addr = {a.s.address: a for a in agents.values()}
+    nodes = {bank.s.ipfs_url} | {by_addr[r].s.ipfs_url for r in res["reviewers"] if by_addr[r].ipfs.is_pinned(cid)}
+    # 3 relecteurs parmi hôpital, télécom, CERT et Mallory (qui partage le nœud de la Banque) :
+    # le paquet est donc épinglé sur au moins 3 nœuds distincts.
+    assert len(nodes) >= 3
+
+
+def test_misp_to_misp_through_the_chain(agents):
+    """MISP Banque -> CTI-Chain -> MISP Hôpital : provenance et TLP conservés, pas de doublon."""
+    from pymisp import MISPEvent, PyMISP
+
+    from ctiagent.sources import MispError, from_misp_event
+
+    bank, hospital = agents["bank"], agents["hospital"]
+    try:
+        for a in (bank, hospital):
+            httpx.get(f"{a.s.misp_url}/users/login", timeout=20).raise_for_status()
+    except (httpx.HTTPError, httpx.InvalidURL):
+        pytest.skip("instances MISP non démarrées (network/misp/setup_misp.py)")
+
+    misp_bank = PyMISP(bank.s.misp_url, bank.s.misp_key, ssl=True)
+    misp_hospital = PyMISP(hospital.s.misp_url, hospital.s.misp_key, ssl=True)
+    domain = f"misp-{uuid.uuid4().hex[:10]}.example-phish.com"
+    ev = MISPEvent()
+    ev.info, ev.distribution = "Phishing vu par la Banque", 1
+    ev.add_tag("tlp:green")
+    ev.add_attribute("domain", domain, comment="page de phishing", to_ids=True)
+    source = misp_bank.add_event(ev, pythonify=True)
+    imported = None
+    try:
+        title, iocs, tlp = from_misp_event(bank.s.misp_url, bank.s.misp_key, source.id)
+        assert (title, tlp, [i.value for i in iocs]) == ("Phishing vu par la Banque", "GREEN", [domain])
+
+        res = bank.publish(iocs, tlp=tlp, title=title)
+        assert _review(agents, bank, res, approve=True)["status"] == "Validated"
+        if hospital.s.address not in res["reviewers"]:
+            hospital.request_access(res["intelId"])
+            bank.process_events()
+
+        first = hospital.import_to_misp(res["intelId"])
+        imported = misp_hospital.get_event(first["mispEventId"], pythonify=True)
+        assert first["created"] and imported.info == title
+        assert [a.value for a in imported.attributes if a.to_ids] == [domain]
+        assert {"tlp:green", "cti-chain"} <= {t.name for t in imported.tags}
+        assert any("producteur Banque" in a.value for a in imported.attributes if a.type == "comment")
+
+        # Second import : même événement, pas de doublon
+        assert hospital.import_to_misp(res["intelId"]) == {"mispEventId": first["mispEventId"], "created": False}
+        # Un renseignement reçu ne repart pas vers le consortium
+        with pytest.raises(MispError, match="limitée à votre organisation"):
+            from_misp_event(hospital.s.misp_url, hospital.s.misp_key, first["mispEventId"])
+    finally:
+        misp_bank.delete_event(source.id)
+        if imported is not None:
+            misp_hospital.delete_event(imported.id)

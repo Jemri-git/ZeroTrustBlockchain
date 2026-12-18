@@ -29,7 +29,8 @@ contract CTIRegistry is AccessControl {
         PendingReview,
         Validated,
         Rejected,
-        Revoked
+        Revoked,
+        Inconclusive // relecture close sans quorum ni rejet : participation insuffisante
     }
 
     struct Intel {
@@ -125,10 +126,13 @@ contract CTIRegistry is AccessControl {
     }
 
     /// @notice Décision de relecture, appelée uniquement par le gestionnaire de validation.
-    function setReviewOutcome(uint256 intelId, bool validated) external onlyRole(VALIDATOR_CONTRACT_ROLE) {
+    function setReviewOutcome(uint256 intelId, Status outcome) external onlyRole(VALIDATOR_CONTRACT_ROLE) {
         Intel storage it = _get(intelId);
         if (it.status != Status.PendingReview) revert InvalidTransition();
-        it.status = validated ? Status.Validated : Status.Rejected;
+        if (outcome != Status.Validated && outcome != Status.Rejected && outcome != Status.Inconclusive) {
+            revert InvalidTransition();
+        }
+        it.status = outcome;
         emit IntelStatusChanged(intelId, it.status);
     }
 
