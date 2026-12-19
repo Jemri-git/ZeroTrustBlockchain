@@ -9,6 +9,10 @@ CTI_MISP_URL, CTI_MISP_KEY (sinon network/misp/agents.json, écrit par setup_mis
 CTI_ABUSECH_KEY (Auth-Key abuse.ch, pour URLhaus),
 CTI_COORDINATOR_URL (agent du coordinateur : dossiers d'adhésion et annuaire),
 CTI_AUTH (keycloak par défaut, ou local), CTI_KEYCLOAK_URL, CTI_KEYCLOAK_REALM.
+
+Sur la machine d'une organisation qui rejoint un consortium hébergé ailleurs, agent/data/consortium.json
+(écrit par « ctiagent connect ») indique la passerelle du consortium. Cette machine n'a ni
+network/accounts.json ni Keycloak : ses utilisateurs sont gérés par son propre agent (mode local).
 """
 from __future__ import annotations
 
@@ -60,17 +64,30 @@ class Settings:
     port: int | None = None
     coordinator_url: str = "http://127.0.0.1:8100"
     auth_mode: str = "keycloak"
+    remote: bool = False  # consortium hébergé sur une autre machine
     keycloak_url: str = "http://127.0.0.1:8080"
     keycloak_realm: str = "cti-chain"
 
 
 def load_accounts(path: Path | None = None) -> list[dict]:
-    path = path or Path(os.environ.get("CTI_ACCOUNTS", ROOT / "network" / "accounts.json"))
+    path = Path(path or os.environ.get("CTI_ACCOUNTS", ROOT / "network" / "accounts.json"))
+    if not path.exists() and gateway_url():
+        return []  # consortium hébergé sur une autre machine : pas de comptes de démonstration ici
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def data_root() -> Path:
     return Path(os.environ.get("CTI_DATA_DIR", ROOT / "agent" / "data"))
+
+
+def gateway_url() -> str | None:
+    """Passerelle du consortium s'il est hébergé sur une autre machine, sinon None."""
+    path = data_root() / "consortium.json"
+    return json.loads(path.read_text(encoding="utf-8"))["gateway"] if path.exists() else None
+
+
+def auth_mode() -> str:
+    return os.environ.get("CTI_AUTH") or ("local" if gateway_url() else "keycloak")
 
 
 def joined_roles() -> list[str]:
@@ -112,14 +129,16 @@ def load_settings(role: str | None = None) -> Settings:
         entry_rpc_url=entry_rpc,
         entry_ipfs_url=entry_ipfs,
         deployment_file=Path(os.environ.get("CTI_DEPLOYMENT", ROOT / "contracts" / "deployments" / "besu.json")),
-        consortium_key=bytes.fromhex(key_file.read_text().strip()),
+        # Absente tant que l'organisation n'est pas admise : voir NodeManager.consortium_key
+        consortium_key=bytes.fromhex(key_file.read_text().strip()) if key_file.exists() or not gateway_url() else b"",
         data_dir=data_dir,
         misp_url=os.environ.get("CTI_MISP_URL", misp.get("url")),
         misp_key=os.environ.get("CTI_MISP_KEY", misp.get("key")),
         abusech_key=os.environ.get("CTI_ABUSECH_KEY"),
         port=acct.get("port") or DEFAULT_PORTS.get(role),
-        coordinator_url=os.environ.get("CTI_COORDINATOR_URL", "http://127.0.0.1:8100"),
-        auth_mode=os.environ.get("CTI_AUTH", "keycloak"),
+        coordinator_url=os.environ.get("CTI_COORDINATOR_URL") or gateway_url() or "http://127.0.0.1:8100",
+        auth_mode=auth_mode(),
+        remote=gateway_url() is not None,
         keycloak_url=os.environ.get("CTI_KEYCLOAK_URL", "http://127.0.0.1:8080"),
         keycloak_realm=os.environ.get("CTI_KEYCLOAK_REALM", "cti-chain"),
     )

@@ -7,6 +7,8 @@
   python -m ctiagent serve-all            lance le coordinateur (8100), les 5 agents de démonstration
                                           (8101 à 8105), les organisations inscrites et le service d'inscription
   python -m ctiagent welcome              service d'inscription seul (8099), utilisé par le dashboard
+  python -m ctiagent connect --to 100.x.y.z
+                                          relie cette machine à un consortium hébergé sur une autre (Tailscale)
   python -m ctiagent status --role bank   profil, réputation, solde
 
 Utilisateurs en mode local seulement (CTI_AUTH=local ; avec Keycloak : network/setup_keycloak.py) :
@@ -25,8 +27,11 @@ import logging
 import subprocess
 import sys
 
+import httpx
+
 from .auth import PROFILES, UserStore
-from .config import DEFAULT_PORTS, data_root, joined_roles, load_accounts, load_settings
+from .config import DEFAULT_PORTS, ROOT, data_root, gateway_url, joined_roles, load_accounts, load_settings
+from .gateway import GATEWAY_PORT, serve_gateway
 from .joining import WELCOME_PORT, register, serve_welcome
 from .service import Agent
 
@@ -112,14 +117,39 @@ def serve(role: str, port: int | None) -> None:
     uvicorn.run(create_app(role), host="127.0.0.1", port=port or load_settings(role).port, log_level="info")
 
 
+def connect(address: str) -> None:
+    """Relie cette machine au consortium : adresses des contrats et passerelle, sans aucun secret."""
+    if (ROOT / "network" / "accounts.json").exists():
+        raise SystemExit("cette machine héberge déjà un consortium : lancez « connect » sur l'autre machine")
+    gateway = f"http://{address}:{GATEWAY_PORT}" if "://" not in address else address.rstrip("/")
+    if joined_roles() and gateway_url() != gateway:
+        raise SystemExit("une organisation de cette machine est déjà reliée à un autre consortium")
+    try:
+        deployment = httpx.get(f"{gateway}/consortium", timeout=20).raise_for_status().json()
+        members = httpx.get(f"{gateway}/directory", timeout=30).raise_for_status().json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise SystemExit(f"consortium injoignable à {gateway} ({type(e).__name__}) : vérifiez que Tailscale est actif des "
+                         "deux côtés, que les agents y tournent et que « network/vpn.py ouvrir » a été lancé") from None
+    target = ROOT / "contracts" / "deployments" / "besu.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(deployment, indent=2), encoding="utf-8")
+    data_root().mkdir(parents=True, exist_ok=True)
+    (data_root() / "consortium.json").write_text(json.dumps({"gateway": gateway}, indent=2), encoding="utf-8")
+    print(f"  consortium joint à {gateway} : {len(deployment['contracts'])} contrats, {len(members)} membres")
+    print("  étape suivante : python -m ctiagent serve-all, puis « Rejoindre le consortium » dans le dashboard")
+
+
 def serve_all() -> None:
     procs = []
-    for role in ["admin"] + ORGS + joined_roles():
+    for role in ([] if gateway_url() else ["admin"] + ORGS) + joined_roles():
         procs.append(subprocess.Popen([sys.executable, "-m", "ctiagent", "serve", "--role", role]))
         print(f"  agent {role:<9} -> http://127.0.0.1:{load_settings(role).port}")
     # Service d'inscription : formulaire « Rejoindre le consortium » du dashboard
     procs.append(subprocess.Popen([sys.executable, "-m", "ctiagent", "welcome"]))
     print(f"  inscription     -> http://127.0.0.1:{WELCOME_PORT}")
+    if not gateway_url():  # entrée des organisations d'autres machines, fermée sans network/vpn.py
+        procs.append(subprocess.Popen([sys.executable, "-m", "ctiagent", "gateway"]))
+        print(f"  passerelle      -> http://127.0.0.1:{GATEWAY_PORT}")
     try:
         for pr in procs:
             pr.wait()
@@ -146,6 +176,9 @@ def main(argv: list[str] | None = None) -> None:
     j.add_argument("--rpc", help="nœud Besu utilisé (défaut : celui de la banque)")
     sub.add_parser("serve-all")
     sub.add_parser("welcome")
+    sub.add_parser("gateway")
+    c = sub.add_parser("connect")
+    c.add_argument("--to", required=True, help="adresse Tailscale de la machine du consortium")
     st = sub.add_parser("status")
     st.add_argument("--role", required=True)
     sub.add_parser("accounts")
@@ -169,6 +202,10 @@ def main(argv: list[str] | None = None) -> None:
         join(args.role, args.name, args.contact, args.port, args.rpc)
     elif args.cmd == "serve":
         serve(args.role, args.port)
+    elif args.cmd == "connect":
+        connect(args.to)
+    elif args.cmd == "gateway":
+        serve_gateway()
     elif args.cmd == "welcome":
         serve_welcome()
     elif args.cmd == "serve-all":

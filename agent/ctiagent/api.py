@@ -28,6 +28,7 @@ from .auth import InvalidToken, KeycloakVerifier, LoginLocked, Session, UserStor
 from .chain import ChainError
 from .config import load_settings
 from .crypto import IntegrityError
+from .gateway import add_rpc_route
 from .nodes import NodeRequired
 from .service import Agent, NoKeyYet
 from .sources import FeedError, MispError, from_feed, from_misp_event
@@ -324,9 +325,17 @@ def create_app(role: str | None = None) -> FastAPI:
     def answer_guest(account: str, body: HostAnswerIn, _: Session = need("node")):
         return agent.nodes.answer(account, body.accept)
 
+    @app.post("/organizations/nodes/test")
+    def node_test(body: SignedRequestIn):
+        return agent.registry.test_file(body.at, body.signature)
+
+    # Vue consortium du dashboard : annuaire du coordinateur et lecture de la chaîne par notre nœud
+
     @app.get("/directory")
     def directory():
-        return agent.directory()
+        return agent.directory() if agent.is_coordinator else agent.nodes.directory()
+
+    add_rpc_route(app, lambda: agent.s.rpc_url)
 
     @app.get("/intel")
     def catalog(_: Session = need("read")):

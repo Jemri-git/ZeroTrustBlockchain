@@ -7,8 +7,8 @@ const COORDINATOR_PORT = 8100;
 const KNOWN_PORTS = [COORDINATOR_PORT, 8101, 8102, 8103, 8104, 8105];
 
 /** Annuaire public du coordinateur : comptes admis, nom, identifiant opaque, agent. */
-export async function directory() {
-  const res = await fetch(`http://127.0.0.1:${COORDINATOR_PORT}/directory`);
+export async function directory(port = COORDINATOR_PORT) {
+  const res = await fetch(`http://127.0.0.1:${port}/directory`);
   if (!res.ok) throw new Error(`annuaire indisponible (HTTP ${res.status})`);
   return res.json();
 }
@@ -61,7 +61,15 @@ export class ApiError extends Error {
 
 // Dashboard lié à un seul agent (VITE_AGENT_PORT). Sans cette variable, l'agent est celui de
 // l'organisation du compte Keycloak connecté.
-export const BOUND_PORT = Number(import.meta.env.VITE_AGENT_PORT) || null;
+export let BOUND_PORT = Number(import.meta.env.VITE_AGENT_PORT) || null;
+
+/** Consortium sur une autre machine : le dashboard se lie à l'agent de l'organisation de cette machine. */
+export async function detectOwnAgent() {
+  if (BOUND_PORT) return { remote: false };
+  const mode = await fetch(`${WELCOME}/mode`).then((r) => r.json()).catch(() => ({ remote: false }));
+  if (mode.port) BOUND_PORT = mode.port;
+  return mode;
+}
 
 // Session de l'utilisateur, par agent, dans sessionStorage (effacée à la fermeture de l'onglet)
 const sessionKey = (port) => `cti-session-${port}`;

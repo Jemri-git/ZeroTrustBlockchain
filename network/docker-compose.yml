@@ -3,6 +3,9 @@
 # Prérequis : python network/setup_network.py (génère genesis.json, nodes/, .env, ipfs/swarm.key)
 # Après le démarrage : python network/ipfs_peering.py (relie les nœuds IPFS entre eux)
 #
+# Tous les ports sont limités à cette machine. network/vpn.py partage les liaisons entre nœuds
+# (30303… et 4001…) dans le réseau Tailscale, pour les organisations qui sont sur une autre machine.
+#
 # Chaque nœud représente une organisation (banque, hôpital, télécom, CERT). En laboratoire
 # ils tournent sur la même machine : l'indépendance réelle des opérateurs n'est pas démontrée.
 
@@ -42,7 +45,7 @@ services:
       - ./genesis.json:/config/genesis.json:ro
       - ./nodes/node1:/opt/besu/keys:ro
       - besu-bank:/opt/besu/data
-    ports: ["8545:8545", "8546:8546"]
+    ports: ["127.0.0.1:8545:8545", "127.0.0.1:8546:8546", "127.0.0.1:30303:30303"]
     networks: { cti: { ipv4_address: 172.28.0.11 } }
 
   besu-hospital:
@@ -52,7 +55,7 @@ services:
       - ./genesis.json:/config/genesis.json:ro
       - ./nodes/node2:/opt/besu/keys:ro
       - besu-hospital:/opt/besu/data
-    ports: ["8555:8545"]
+    ports: ["127.0.0.1:8555:8545", "127.0.0.1:30313:30303"]
     networks: { cti: { ipv4_address: 172.28.0.12 } }
 
   besu-telecom:
@@ -62,7 +65,7 @@ services:
       - ./genesis.json:/config/genesis.json:ro
       - ./nodes/node3:/opt/besu/keys:ro
       - besu-telecom:/opt/besu/data
-    ports: ["8565:8545"]
+    ports: ["127.0.0.1:8565:8545", "127.0.0.1:30323:30303"]
     networks: { cti: { ipv4_address: 172.28.0.13 } }
 
   besu-cert:
@@ -72,7 +75,7 @@ services:
       - ./genesis.json:/config/genesis.json:ro
       - ./nodes/node4:/opt/besu/keys:ro
       - besu-cert:/opt/besu/data
-    ports: ["8575:8545"]
+    ports: ["127.0.0.1:8575:8545", "127.0.0.1:30333:30303"]
     networks: { cti: { ipv4_address: 172.28.0.14 } }
 
   # Un nœud IPFS par organisation. L'API n'est ouverte qu'à la machine (127.0.0.1) ; les
@@ -84,7 +87,7 @@ services:
       - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
       - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
       - ipfs-data:/data/ipfs          # volume de l'ancien nœud unique : son contenu est conservé
-    ports: ["127.0.0.1:5001:5001"]
+    ports: ["127.0.0.1:5001:5001", "127.0.0.1:4001:4001"]
     networks: { cti: { ipv4_address: 172.28.0.20 } }
 
   ipfs-hospital:
@@ -94,7 +97,7 @@ services:
       - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
       - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
       - ipfs-hospital:/data/ipfs
-    ports: ["127.0.0.1:5011:5001"]
+    ports: ["127.0.0.1:5011:5001", "127.0.0.1:4011:4001"]
     networks: { cti: { ipv4_address: 172.28.0.21 } }
 
   ipfs-telecom:
@@ -104,7 +107,7 @@ services:
       - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
       - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
       - ipfs-telecom:/data/ipfs
-    ports: ["127.0.0.1:5021:5001"]
+    ports: ["127.0.0.1:5021:5001", "127.0.0.1:4021:4001"]
     networks: { cti: { ipv4_address: 172.28.0.22 } }
 
   ipfs-cert:
@@ -114,7 +117,7 @@ services:
       - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
       - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
       - ipfs-cert:/data/ipfs
-    ports: ["127.0.0.1:5031:5001"]
+    ports: ["127.0.0.1:5031:5001", "127.0.0.1:4031:4001"]
     networks: { cti: { ipv4_address: 172.28.0.23 } }
 
   keycloak:

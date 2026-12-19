@@ -11,6 +11,7 @@ Un nœud associé n'est pas validateur : il copie la chaîne et relaie les trans
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -27,13 +28,16 @@ from eth_utils import keccak
 
 from . import membership
 from .chain import Chain
-from .config import DEFAULT_IPFS, DEFAULT_RPC, ROOT, load_accounts
+from .config import ROOT, load_accounts
 from .ipfs import IPFSClient
 
 log = logging.getLogger("ctiagent")
 
 # Organisations fondatrices qui exploitent leurs propres nœuds, dans l'ordre de network/nodes/
 FOUNDERS = ("bank", "hospital", "telecom", "cert")
+# Ports de liaison des fondateurs, partagés dans le réseau privé par network/vpn.py
+FOUNDER_BESU_PORT = {"bank": 30303, "hospital": 30313, "telecom": 30323, "cert": 30333}
+FOUNDER_IPFS_PORT = {"bank": 4001, "hospital": 4011, "telecom": 4021, "cert": 4031}
 FOUNDER_BESU_IP = {"bank": "172.28.0.11", "hospital": "172.28.0.12", "telecom": "172.28.0.13", "cert": "172.28.0.14"}
 DOCKER_NETWORK = "network_cti"
 MAX_LAG = 5          # blocs de retard tolérés pour considérer la copie à jour
@@ -96,13 +100,27 @@ class NodeRegistry:
         account = self._member(at, signature, "kit de connexion")
         log.info("kit de connexion remis à %s", account)
         net = ROOT / "network"
+        besu, ipfs = _founder_besu_ids(), _founder_ipfs()
+        key = net / "consortium.key"
         return {
+            # Pour une organisation sur une autre machine : mêmes nœuds, joints par l'adresse du consortium
+            "remote": {"besu": [[i, FOUNDER_BESU_PORT[r]] for r, i in besu.items()],
+                       "ipfs": [[p["ID"], FOUNDER_IPFS_PORT[r]] for r, p in ipfs.items()]},
+            # Clé commune des membres, qui sert à repérer les doublons sans révéler les indicateurs
+            "consortiumKey": key.read_text().strip() if key.exists() else None,
             "genesis": (net / "genesis.json").read_text(encoding="utf-8"),
             "swarmKey": (net / "ipfs" / "swarm.key").read_text(encoding="utf-8"),
-            "bootnodes": [f"enode://{i}@{FOUNDER_BESU_IP[r]}:30303" for r, i in _founder_besu_ids().items()],
-            "ipfsPeers": list(_founder_ipfs().values()),
+            "bootnodes": [f"enode://{i}@{FOUNDER_BESU_IP[r]}:30303" for r, i in besu.items()],
+            "ipfsPeers": list(ipfs.values()),
             "contracts": {k: v.address for k, v in self.agent.chain.c.items()},
         }
+
+    def test_file(self, at: int, signature: str) -> dict:
+        """Fichier d'essai déposé sur un nœud IPFS du consortium : le nœud d'un membre doit pouvoir le lire."""
+        self._member(at, signature, "essai des nœuds")
+        data = b"CTI-Chain : essai d'echange " + os.urandom(16)
+        return {"cid": self.agent.ipfs.add(data, pin=False), "sha256": hashlib.sha256(data).hexdigest(),
+                "peers": [p["ID"] for p in _founder_ipfs().values()]}
 
     def hosts(self, at: int, signature: str) -> list[dict]:
         """Membres actifs qui ont leurs propres nœuds et peuvent donc héberger une autre organisation."""
@@ -166,7 +184,7 @@ class NodeManager:
         self.guests_file: Path = self.s.data_dir / "hosting.json"
         self._lock = threading.Lock()
         self._busy = threading.Lock()  # une association à la fois
-        self._entry: tuple[Chain, IPFSClient] | None = None
+        self._entry: Chain | None = None
         self._next_poll = 0.0
 
     # ---- état
@@ -198,11 +216,10 @@ class NodeManager:
             raise NodeRequired("associez d'abord un nœud à votre organisation (onglet « Mon nœud »)")
 
     @property
-    def entry(self) -> tuple[Chain, IPFSClient]:
+    def entry(self) -> Chain:
         """Nœud d'entrée du consortium : référence des vérifications, même si nos nœuds sont arrêtés."""
         if self._entry is None:
-            self._entry = (Chain(self.s.entry_rpc_url, self.s.deployment_file, self.s.private_key),
-                           IPFSClient(self.s.entry_ipfs_url))
+            self._entry = Chain(self.s.entry_rpc_url, self.s.deployment_file, self.s.private_key)
         return self._entry
 
     def _activate(self, active: dict) -> None:
@@ -230,6 +247,7 @@ class NodeManager:
         besu_port, ipfs_port = self._ports()
         guests = [{"account": a, **g} for a, g in self._read(self.guests_file).items()]
         return {**st, **health, "guests": guests, "canHost": st["mode"] == "own",
+                "remote": self.s.remote,
                 "configurable": self.s.role not in FOUNDERS + ("admin", "mallory"),
                 "suggested": {"rpcUrl": f"http://127.0.0.1:{besu_port}", "ipfsUrl": f"http://127.0.0.1:{ipfs_port}"}}
 
@@ -262,15 +280,33 @@ class NodeManager:
         """Archive à décompresser sur la machine de l'organisation, puis « docker compose up -d »."""
         k = self._coordinator("/organizations/kit", "kit de connexion").json()
         besu_port, ipfs_port = self._ports()
+        head = {"ip_besu": "", "ip_ipfs": ""}
+        files = {}
+        if self.s.remote:
+            host = urlsplit(self.s.coordinator_url).hostname
+            enodes = [f"enode://{i}@{host}:{port}" for i, port in k["remote"]["besu"]]
+            peers = [{"ID": i, "Addrs": [f"/ip4/{host}/tcp/{port}"]} for i, port in k["remote"]["ipfs"]]
+            files["static-nodes.json"] = json.dumps(enodes, indent=2)
+            # Liaisons directes : la découverte automatique (UDP) annoncerait des adresses internes à Docker
+            head["links"] = "- --static-nodes-file=/config/static-nodes.json\n      - --discovery-enabled=false"
+            head["static"] = "\n      - ./static-nodes.json:/config/static-nodes.json:ro"
+            head["footer"] = f"# Les nœuds du consortium sont joints à l'adresse {host}, par le réseau privé Tailscale.\n"
+        else:
+            peers = k["ipfsPeers"]
+            head["links"] = "- --bootnodes=" + ",".join(k["bootnodes"])
+            head["static"] = ""
+            for name, n in (("ip_besu", 100), ("ip_ipfs", 150)):
+                head[name] = f"\n    networks: {{ cti: {{ ipv4_address: 172.28.0.{n + (besu_port - 8600) % 50} }} }}"
+            head["footer"] = ("# En laboratoire, ce réseau Docker remplace le VPN qui relierait les organisations.\n"
+                              f"networks:\n  cti:\n    external: true\n    name: {DOCKER_NETWORK}\n")
         values = {"role": self.s.role, "name": self.s.name, "besu_port": besu_port, "ipfs_port": ipfs_port,
-                  "ip_besu": f"172.28.0.{100 + (besu_port - 8600) % 50}", "ip_ipfs": f"172.28.0.{150 + (besu_port - 8600) % 50}",
-                  "bootnodes": ",".join(k["bootnodes"]), "network": DOCKER_NETWORK,
+                  **head,
                   "contracts": "\n".join(f"- {n} : `{a}`" for n, a in k["contracts"].items())}
-        files = {
+        files |= {
             "docker-compose.yml": COMPOSE.format(**values),
             "genesis.json": k["genesis"],
             "swarm.key": k["swarmKey"],
-            "ipfs-init.sh": IPFS_INIT.replace("__PEERS__", json.dumps(k["ipfsPeers"])),
+            "ipfs-init.sh": IPFS_INIT.replace("__PEERS__", json.dumps(peers)),
             "LISEZMOI.md": README.format(**values),
         }
         buf = io.BytesIO()
@@ -279,6 +315,23 @@ class NodeManager:
                 # fins de ligne Unix : le script est exécuté dans un conteneur Linux
                 z.writestr(f"cti-noeud-{self.s.role}/{name}", text.replace("\r\n", "\n"))
         return buf.getvalue()
+
+    def consortium_key(self) -> bytes:
+        """Clé commune, demandée au coordinateur à la première publication puis gardée sur cette machine."""
+        value = self._coordinator("/organizations/kit", "kit de connexion").json().get("consortiumKey")
+        if not value:
+            raise ValueError("le coordinateur n'a pas transmis la clé commune du consortium")
+        path = Path(os.environ.get("CTI_CONSORTIUM_KEY_FILE", ROOT / "network" / "consortium.key"))
+        path.write_text(value, encoding="utf-8")
+        return bytes.fromhex(value)
+
+    def directory(self) -> list[dict]:
+        try:
+            r = httpx.get(f"{self.s.coordinator_url}/directory", timeout=20)
+            r.raise_for_status()
+            return r.json()
+        except (httpx.HTTPError, ValueError):
+            raise ValueError("l'annuaire du coordinateur est injoignable") from None
 
     # ---- vérification
 
@@ -291,7 +344,7 @@ class NodeManager:
 
     def _is_validator(self, besu_id: str) -> bool:
         address = "0x" + keccak(bytes.fromhex(besu_id))[-20:].hex()
-        validators = self._rpc(self.entry[0], "qbft_getValidatorsByBlockNumber", "latest")
+        validators = self._rpc(self.entry, "qbft_getValidatorsByBlockNumber", "latest")
         return address in {v.lower() for v in validators}
 
     def check(self, rpc_url: str, ipfs_url: str) -> tuple[list[dict], dict]:
@@ -309,7 +362,7 @@ class NodeManager:
             checks.append({"label": label, "ok": ok, "detail": detail})
             return ok
 
-        ref, ref_ipfs = self.entry
+        ref = self.entry
         new = Chain(rpc_url, self.s.deployment_file, self.s.private_key)
 
         def besu_up():
@@ -355,25 +408,25 @@ class NodeManager:
             return True, f"nœud {found['peerId'][:12]}…"
 
         def ipfs_private():
-            known = {p["ID"] for p in _founder_ipfs().values()}
-            n = len(known & (ipfs.peers() | {found["peerId"]}))
+            found["test"] = self._coordinator("/organizations/nodes/test", "essai des nœuds").json()
+            n = len(set(found["test"]["peers"]) & (ipfs.peers() | {found["peerId"]}))
             return n > 0, f"relié à {n} nœud(s) du consortium" if n else \
                 "relié à aucun nœud du consortium : vérifiez swarm.key"
 
         def ipfs_exchange():
-            data = b"CTI-Chain : essai d'echange " + os.urandom(16)
-            ok = ipfs.cat(ref_ipfs.add(data, pin=False)) == data
+            ok = hashlib.sha256(ipfs.cat(found["test"]["cid"])).hexdigest() == found["test"]["sha256"]
             return ok, "fichier d'essai reçu du consortium" if ok else "fichier d'essai incorrect"
 
         if add("Nœud IPFS joignable", ipfs_up) and add("Réseau IPFS privé", ipfs_private):
             add("Échange de fichiers IPFS", ipfs_exchange)
+        found.pop("test", None)
         found.update(rpcUrl=rpc_url, ipfsUrl=ipfs_url)
         return checks, found
 
     # ---- nœuds propres
 
     def _require_member(self) -> None:
-        if self.entry[0].call("participants", "getParticipant", self.s.address)[3] != 2:  # Active
+        if self.entry.call("participants", "getParticipant", self.s.address)[3] != 2:  # Active
             raise PermissionError("réservé aux organisations admises : attendez le vote des membres")
         if self.s.role in FOUNDERS + ("admin", "mallory"):
             raise PermissionError("les nœuds de cette organisation sont définis par le laboratoire")
@@ -407,17 +460,15 @@ class NodeManager:
         return self._coordinator("/organizations/hosts", "liste des hébergeurs").json()
 
     def _agent_url(self, account: str) -> dict:
-        try:
-            entries = httpx.get(f"{self.s.coordinator_url}/directory", timeout=20).json()
-        except (httpx.HTTPError, ValueError):
-            raise ValueError("l'annuaire du coordinateur est injoignable") from None
-        entry = next((e for e in entries if e["account"] == account and e["status"] == "Active"), None)
+        entry = next((e for e in self.directory() if e["account"] == account and e["status"] == "Active"), None)
         if entry is None or not entry["agentUrl"]:
             raise ValueError("ce membre est introuvable dans l'annuaire")
         return entry
 
     def ask_host(self, account: str) -> dict:
         self._require_member()
+        if self.s.remote:  # les nœuds d'un membre n'acceptent que les connexions de sa propre machine
+            raise ValueError("l'hébergement n'est possible que sur la machine du membre : associez vos propres nœuds")
         if account not in {h["account"] for h in self.hosts()}:
             raise ValueError("ce membre ne peut pas vous héberger")
         host = self._agent_url(account)
@@ -517,13 +568,12 @@ services:
       - --rpc-http-host=0.0.0.0
       - --host-allowlist=*
       - --p2p-port=30303
-      - --bootnodes={bootnodes}
+      {links}
       - --logging=INFO
     volumes:
-      - ./genesis.json:/config/genesis.json:ro
+      - ./genesis.json:/config/genesis.json:ro{static}
       - besu:/opt/besu/data
-    ports: ["127.0.0.1:{besu_port}:8545"]
-    networks: {{ cti: {{ ipv4_address: {ip_besu} }} }}
+    ports: ["127.0.0.1:{besu_port}:8545"]{ip_besu}
 
   ipfs:
     image: ipfs/kubo:v0.32.1
@@ -536,19 +586,13 @@ services:
       - ./swarm.key:/data/ipfs/swarm.key:ro
       - ./ipfs-init.sh:/container-init.d/001-private.sh:ro
       - ipfs:/data/ipfs
-    ports: ["127.0.0.1:{ipfs_port}:5001"]
-    networks: {{ cti: {{ ipv4_address: {ip_ipfs} }} }}
+    ports: ["127.0.0.1:{ipfs_port}:5001"]{ip_ipfs}
 
 volumes:
   besu:
   ipfs:
 
-# En laboratoire, ce réseau Docker remplace Internet ou le VPN qui relierait les organisations.
-networks:
-  cti:
-    external: true
-    name: {network}
-"""
+{footer}"""
 
 IPFS_INIT = """#!/bin/sh
 # Nœud IPFS privé, relié aux nœuds du consortium.

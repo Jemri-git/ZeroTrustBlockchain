@@ -180,6 +180,35 @@ Le parcours suit le cahier des charges : demande, vérification par le coordinat
    - **Nœud d'un membre.** Il choisit un membre qui a ses propres nœuds. Un responsable de ce membre accepte ou refuse dans son onglet **Mon nœud**.
 6. **Vérification et activation.** L'agent contrôle les nœuds (voir ci-dessous), puis bascule dessus sans redémarrage. Avant cela, il refuse de publier et de demander un accès. Après une demande par `join`, relancez `serve-all` (ou `ctiagent serve --role acme`) pour démarrer l'agent.
 
+### Organisation sur une autre machine (Tailscale)
+
+Les deux machines doivent être dans le même réseau Tailscale. L'une héberge le consortium, l'autre une nouvelle organisation avec son agent, ses clés et ses nœuds.
+
+**Machine du consortium** (PowerShell, à la racine du projet) :
+
+```powershell
+docker compose -f network\docker-compose.yml up -d
+agent\.venv\Scripts\python network\vpn.py ouvrir    # « fermer » pour retirer les partages
+cd agent; .venv\Scripts\python -m ctiagent serve-all
+```
+
+**Machine de l'organisation**, après avoir cloné le projet et installé les dépendances :
+
+```powershell
+cd agent
+.venv\Scripts\python -m ctiagent connect --to 100.x.y.z    # adresse Tailscale du consortium
+.venv\Scripts\python -m ctiagent serve-all
+```
+
+Puis, dans un autre terminal, `cd dashboard; npm run dev`, et **Rejoindre le consortium** sur http://127.0.0.1:5173.
+
+- Seuls neuf ports sont partagés : la passerelle (8098) et les liaisons entre nœuds (Besu 30303 à 30333, IPFS 4001 à 4031). La passerelle refuse les routes d'administration, la connexion des utilisateurs et les méthodes Besu sensibles.
+- La clé privée de l'organisation est créée sur sa machine et n'en sort pas. Ne copiez jamais `network/accounts.json` ni `network/.env`.
+- Les utilisateurs de cette organisation sont gérés par son agent (mode local), et non par le Keycloak du consortium.
+- Le kit contient les adresses Tailscale des nœuds du consortium. La clé commune (`consortium.key`) est remise à l'organisation admise, à sa première publication.
+- L'hébergement par un membre n'est pas possible d'une machine à l'autre : il faut ses propres nœuds.
+- Les horloges doivent être à l'heure : une demande signée expire après 2 minutes.
+
 ### Vérification des nœuds
 
 | Contrôle | Besu | IPFS |
@@ -237,7 +266,7 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 |---|---|---|
 | Contrats (Hardhat) | `cd contracts; npx hardhat test` | 48 tests |
 | Couverture des contrats | `npx hardhat coverage` | 94,7 % des lignes, 73 % des branches |
-| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 21 tests |
+| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 22 tests |
 | Agent, bout en bout sur Besu + IPFS (+ Keycloak) | `.venv\Scripts\python -m pytest tests\test_integration.py` | 9 tests (ignorés si le réseau est arrêté) |
 | Parcours d'adhésion | manuel, voir ci-dessous | |
 
@@ -408,7 +437,7 @@ Médiane sur 5 répétitions. Résultats dans `results/agent-pipeline.json`.
 - Les échanges avec les agents passent en HTTP non chiffré : c'est acceptable seulement parce qu'ils écoutent sur 127.0.0.1. Un déploiement réel demande du HTTPS.
 - Le coordinateur garde un pouvoir de filtrage : il peut refuser une demande sans vote. Il choisit aussi seul les 5 membres fondateurs et règle les paramètres des autres contrats.
 - Les comptes de démonstration et leurs clés privées sont dans `network/accounts.json`. Ce sont des clés de laboratoire, à ne jamais réutiliser.
-- Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée. Le kit relie les nœuds par un réseau Docker, là où un déploiement réel utiliserait Internet ou un VPN.
+- Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée. Une organisation peut rejoindre depuis une autre machine, mais les quatre validateurs restent sur celle du consortium.
 - `swarm.key` ferme le réseau IPFS, mais rien ne filtre les nœuds Besu : une liste de nœuds autorisés serait nécessaire en production.
 - Un hébergeur ne peut pas encore mettre fin à un hébergement accepté ; l'organisation hébergée peut changer de nœud à tout moment.
 - Les deux instances MISP partagent un serveur MariaDB et un serveur Valkey pour tenir sur un PC, et communiquent en HTTP sur 127.0.0.1. En production, chaque organisation a la sienne, en HTTPS.

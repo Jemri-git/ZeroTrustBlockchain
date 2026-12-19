@@ -356,7 +356,8 @@ def _node_agent(tmp_path, account, members, role="atlas"):
     data.mkdir()
     a = Agent.__new__(Agent)
     a.s = SimpleNamespace(role=role, name=role, address=account.address, private_key=account.key, data_dir=data,
-                          rpc_url="http://127.0.0.1:1", ipfs_url="http://127.0.0.1:2", port=8108)
+                          rpc_url="http://127.0.0.1:1", ipfs_url="http://127.0.0.1:2", port=8108, remote=False,
+                          coordinator_url="http://100.64.0.7:8098")
     a._is_coord = role == "admin"
     a.participant = lambda acc=None: {"status": "Active" if acc in members else "Pending"}
     a.names = lambda: {m: "Membre" for m in members}
@@ -446,6 +447,39 @@ def test_hosting_needs_the_host_agreement(tmp_path):
         newcomer.nodes.receive_request(*_signed(stranger, "demande d'hébergement", host=guest.address))
 
 
+def test_gateway_only_lets_agent_exchanges_through(tmp_path, monkeypatch):
+    """Depuis une autre machine : ni administration, ni connexion, ni méthode Besu sensible."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from ctiagent import gateway
+
+    (tmp_path / "accounts.json").write_text(json.dumps([{"role": "admin", "name": "C", "address": "0x0", "privateKey": "SECRET"}]))
+    (tmp_path / "consortium.key").write_text("00" * 32)
+    (tmp_path / "besu.json").write_text('{"contracts": {}}')
+    for k, v in {"CTI_ACCOUNTS": "accounts.json", "CTI_CONSORTIUM_KEY_FILE": "consortium.key",
+                 "CTI_DEPLOYMENT": "besu.json", "CTI_DATA_DIR": "data"}.items():
+        monkeypatch.setenv(k, str(tmp_path / v))
+    monkeypatch.setenv("CTI_COORDINATOR_URL", "http://127.0.0.1:9")  # personne n'y répond : 503 = relayé
+    monkeypatch.setenv("CTI_RPC_URL", "http://127.0.0.1:9")
+    web = TestClient(gateway.create_gateway())
+
+    assert web.get("/consortium").json() == {"contracts": {}}
+    assert web.get("/directory").status_code == 503
+    assert web.post("/organizations", json={}).status_code == 503
+    for method, path in [("GET", "/organizations"), ("POST", "/auth/login"), ("GET", "/status"), ("POST", "/intel"),
+                         ("POST", "/hosting/requests"), ("GET", "/docs"), ("POST", "/organizations/../auth/login"),
+                         ("POST", "//organizations"), ("GET", "/auth/config")]:
+        assert web.request(method, path, json={}).status_code == 404, path
+    call = lambda m: {"jsonrpc": "2.0", "id": 1, "method": m, "params": []}  # noqa: E731
+    assert web.post("/rpc", json=call("eth_blockNumber")).status_code == 503
+    for body in (call("admin_addPeer"), call("qbft_proposeValidatorVote"), [call("eth_call"), call("admin_peers")], {}, 3):
+        assert web.post("/rpc", json=body).status_code == 403, body
+    assert web.post("/rpc", json=[]).status_code == 400
+    assert web.post("/organizations", content=b"x" * 300_000).status_code == 413
+
+
 def test_connection_kit_is_complete_and_for_members_only(tmp_path, monkeypatch):
     import io
     import zipfile
@@ -480,5 +514,13 @@ def test_connection_kit_is_complete_and_for_members_only(tmp_path, monkeypatch):
     assert "enode://aa@172.28.0.11:30303,enode://bb@172.28.0.14:30303" in files["docker-compose.yml"]
     assert "127.0.0.1:8608:8545" in files["docker-compose.yml"] and "{" not in files["LISEZMOI.md"]
     assert all("\r" not in t for t in files.values())
+
+    # Organisation sur une autre machine : mêmes nœuds, joints par l'adresse Tailscale du consortium
+    member.s.remote = True
+    z = zipfile.ZipFile(io.BytesIO(member.nodes.kit()))
+    files = {n.split("/")[1]: z.read(n).decode() for n in z.namelist()}
+    assert json.loads(files["static-nodes.json"]) == ["enode://aa@100.64.0.7:30303", "enode://bb@100.64.0.7:30333"]
+    assert "/ip4/100.64.0.7/tcp/4001" in files["ipfs-init.sh"]
+    assert not any("172.28" in t or "network_cti" in t for t in files.values())
     with pytest.raises(PermissionError):
         call(None, "", "kit de connexion", key=stranger.key).json()

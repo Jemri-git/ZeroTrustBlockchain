@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { BOUND_PORT, agentApi, authConfig, clearSession, consortiumAuth, findAgent, guessType, joinConsortium, login, readSession, saveSession } from "./api.js";
+import { BOUND_PORT, agentApi, authConfig, clearSession, consortiumAuth, detectOwnAgent, findAgent, guessType, joinConsortium, login, readSession, saveSession } from "./api.js";
 import { freshToken, keycloakFor, keycloakLogin, keycloakLogout, keycloakOrganisation } from "./auth.js";
 
 // Permissions de l'utilisateur connecté (profil lecteur, analyste ou responsable).
@@ -36,6 +36,10 @@ export default function App() {
     let alive = true;
     (async () => {
       try {
+        const own = await detectOwnAgent();
+        if (!alive) return;
+        if (own.remote && !own.port) { setAuthCfg({ mode: "new" }); return; }
+        if (own.port) setPort(own.port);
         const cfg = await (BOUND_PORT ? authConfig(BOUND_PORT) : consortiumAuth());
         if (!alive) return;
         setAuthCfg(cfg);
@@ -172,7 +176,7 @@ export default function App() {
       </header>
 
       {!session && joining ? (
-        <Join keycloak={isKc} onClose={() => setJoining(false)} />
+        <Join keycloak={isKc} onClose={() => (authCfg?.mode === "new" ? window.location.reload() : setJoining(false))} />
       ) : !session ? (
         <Login onJoin={BOUND_PORT ? null : () => setJoining(true)} cfg={authCfg} authErr={authErr} opening={opening}
           onLogged={(s) => { saveSession(port, s); setSession(s); }} />
@@ -206,7 +210,7 @@ export default function App() {
         {tab === "catalog" && <Catalog items={catalog} api={api} run={run} hasMisp={!!status?.misp} />}
         {tab === "publish" && <Publish api={api} run={run} hasMisp={!!status?.misp} onDone={() => setTab("catalog")} />}
         {tab === "reviews" && <Reviews items={catalog.filter((i) => i.isReviewer)} api={api} run={run} />}
-        {tab === "consortium" && <Consortium />}
+        {tab === "consortium" && <Consortium port={port} />}
         {tab === "node" && <MyNode api={api} notify={notify} refresh={refresh} />}
         {tab === "votes" && isActive && <MemberVotes votes={memberVotes} reload={loadVotes} api={api} notify={notify} />}
         {tab === "membership" && isCoordinator && <Membership api={api} notify={notify} />}
@@ -464,18 +468,18 @@ function ReviewCard({ intel, api, run }) {
   );
 }
 
-function Consortium() {
+function Consortium({ port }) {
   const [data, setData] = useState(null);
   const [events, setEvents] = useState([]);
   const [err, setErr] = useState(null);
   useEffect(() => {
-    const load = () => Promise.all([consortiumView(), recentEvents()])
+    const load = () => Promise.all([consortiumView(port), recentEvents(port)])
       .then(([d, e]) => { setData(d); setEvents(e); setErr(null); })
       .catch((e) => setErr(e.message));
     load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
-  }, []);
+  }, [port]);
   if (err) return <p className="ko">Lecture de la chaîne impossible : {err}</p>;
   if (!data) return <p>Lecture de la chaîne…</p>;
   return (
@@ -567,13 +571,13 @@ function MyNode({ api, notify, refresh }) {
         <>
           <div className="row">
             <button className={choice === "own" ? "" : "ghost"} onClick={() => setChoice("own")}>{n.mode === "own" ? "Changer de nœuds" : n.mode ? "Passer à mes propres nœuds" : "Mes propres nœuds"}</button>
-            <button className={choice === "host" ? "" : "ghost"} onClick={() => setChoice("host")}>{n.mode ? "Être hébergé par un membre" : "Nœud d'un membre"}</button>
+            {!n.remote && <button className={choice === "host" ? "" : "ghost"} onClick={() => setChoice("host")}>{n.mode ? "Être hébergé par un membre" : "Nœud d'un membre"}</button>}
           </div>
           {choice === "own" && <OwnNode api={api} suggested={n.suggested} notify={notify} done={() => { load(); refresh(); }} />}
           {choice === "host" && <HostChoice api={api} notify={notify} done={done} />}
         </>
       )}
-      {n.canHost && (
+      {n.canHost && !n.remote && (
         <>
           <h3>Organisations hébergées ({guests.length})</h3>
           {requests.map((g) => (
@@ -900,6 +904,15 @@ function Login({ cfg, authErr, opening, onLogged, onJoin }) {
   );
   if (!cfg) {
     return <div className="login card"><h2>Connexion</h2>{authErr ? <p className="ko">{authErr}</p> : <p className="sub">Contact de l'agent…</p>}{authErr && joinLink}</div>;
+  }
+  if (cfg.mode === "new") {
+    return (
+      <div className="login card">
+        <h2>Bienvenue</h2>
+        <p>Cette machine est reliée au consortium, mais aucune organisation n'y est encore inscrite.</p>
+        <button onClick={onJoin}>Rejoindre le consortium</button>
+      </div>
+    );
   }
   if (cfg.mode === "keycloak") {
     return (

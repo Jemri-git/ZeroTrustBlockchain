@@ -457,6 +457,8 @@ class Agent:
     ) -> dict:
         """Anonymise, chiffre, dépose sur IPFS et inscrit la preuve sur la chaîne."""
         self.nodes.require()
+        if not self.s.consortium_key:
+            self.s.consortium_key = self.nodes.consortium_key()
         tlp = tlp.upper()
         if tlp not in TLP_NAMES:
             raise ValueError(f"TLP inconnu : {tlp}")
