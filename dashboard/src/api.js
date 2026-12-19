@@ -101,6 +101,17 @@ export function agentApi(port, token, onUnauthorized) {
     return data;
   };
   return {
+    node: () => req("GET", "/node"),
+    associateNode: (body) => req("POST", "/node", body),
+    nodeHosts: () => req("GET", "/node/hosts"),
+    askHost: (account) => req("POST", "/node/host", { account }),
+    answerGuest: (account, accept) => req("POST", `/hosting/${account}`, { accept }),
+    nodeKit: async () => {
+      const t = typeof token === "function" ? await token() : token;
+      const res = await fetch(`${base}/node/kit`, { headers: { Authorization: `Bearer ${t}` } });
+      if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));
+      return res.blob();
+    },
     logout: () => req("POST", "/auth/logout"),
     me: () => req("GET", "/auth/me"),
     status: () => req("GET", "/status"),

@@ -280,9 +280,154 @@ def test_votes_are_readable_by_active_members_only():
     coord.participant = lambda a=None: {"status": "Active" if a == member.address else "Pending"}
     coord.chain = type("C", (), {"call": staticmethod(lambda *a: [])})()
     now = int(time.time())
-    assert coord.ballots_for(now, membership.sign_votes_request(member.key, now)) == []
-    for at, signature in [(now, membership.sign_votes_request(stranger.key, now)),
-                          (now - 600, membership.sign_votes_request(member.key, now - 600)),
-                          (now, membership.sign_votes_request(member.key, now - 1)), (now, "0x00")]:
+
+    def sign(key, at):
+        return membership.sign_request("lecture des votes d'adhésion", key, at)
+
+    assert coord.ballots_for(now, sign(member.key, now)) == []
+    for at, signature in [(now, sign(stranger.key, now)),
+                          (now - 600, sign(member.key, now - 600)),
+                          (now, sign(member.key, now - 1)), (now, "0x00")]:
         with pytest.raises(PermissionError):
             coord.ballots_for(at, signature)
+
+
+# ------------------------------------------------------------------ nœuds des organisations
+
+def _node_agent(tmp_path, account, members, role="atlas"):
+    """Agent sans réseau : seuls le registre des nœuds et l'hébergement sont testés."""
+    from types import SimpleNamespace
+
+    from ctiagent.nodes import NodeManager, NodeRegistry
+    from ctiagent.service import Agent
+
+    data = tmp_path / role
+    data.mkdir()
+    a = Agent.__new__(Agent)
+    a.s = SimpleNamespace(role=role, name=role, address=account.address, private_key=account.key, data_dir=data,
+                          rpc_url="http://127.0.0.1:1", ipfs_url="http://127.0.0.1:2", port=8108)
+    a._is_coord = role == "admin"
+    a.participant = lambda acc=None: {"status": "Active" if acc in members else "Pending"}
+    a.names = lambda: {m: "Membre" for m in members}
+    a.nodes, a.registry = NodeManager(a), NodeRegistry(a)
+    return a
+
+
+def _signed(account, purpose, at=None, **fields):
+    import time
+
+    from ctiagent import membership
+
+    record = {"account": account.address, "at": at or int(time.time()), **fields}
+    return record, membership.sign_request(purpose, account.key, record["at"], record)
+
+
+def test_a_node_belongs_to_one_organisation_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from eth_account import Account
+
+    from ctiagent import nodes
+
+    admin, atlas, other, stranger = (Account.create() for _ in range(4))
+    monkeypatch.setattr(nodes, "_founder_besu_ids", lambda: {"bank": "aa"})
+    monkeypatch.setattr(nodes, "_founder_ipfs", lambda: {"bank": {"ID": "peerBank"}})
+    monkeypatch.setattr(nodes, "load_accounts", lambda: [{"role": "bank", "address": "0xBank"}])
+    coord = _node_agent(tmp_path, admin, {atlas.address, other.address}, role="admin")
+    coord.ipfs = SimpleNamespace(verify=lambda peer, text, proof: proof == f"{peer}:{text}")
+
+    def associate(who, besu, peer, proof=None, **kw):
+        proof = proof or f"{peer}:{nodes.proof_text(who.address, besu)}"
+        return coord.registry.associate(*_signed(who, "association de nœuds", mode="own", besuId=besu, peerId=peer,
+                                                 ipfsProof=proof, **kw))
+
+    associate(atlas, "bb", "peerAtlas")
+    associate(atlas, "bb", "peerAtlas")                        # répéter sa propre association est permis
+    for besu, peer in [("bb", "peerX"), ("cc", "peerAtlas"), ("aa", "peerX"), ("cc", "peerBank")]:
+        with pytest.raises(ValueError, match="déjà associé"):
+            associate(other, besu, peer)
+    with pytest.raises(PermissionError, match="pas prouvé"):   # le nœud IPFS n'a pas signé pour cette organisation
+        associate(other, "cc", "peerX", proof="fausse preuve")
+    with pytest.raises(PermissionError, match="membres actifs"):
+        associate(stranger, "cc", "peerX")
+    with pytest.raises(PermissionError, match="expirée"):
+        associate(other, "cc", "peerX", at=1)
+    record, signature = _signed(other, "association de nœuds", mode="own", besuId="cc", peerId="peerX")
+    with pytest.raises(PermissionError):                       # demande modifiée après signature
+        coord.registry.associate({**record, "account": atlas.address}, signature)
+    # En passant à un hébergement, l'organisation libère ses nœuds
+    coord.registry.associate(*_signed(atlas, "association de nœuds", mode="hosted"))
+    associate(other, "bb", "peerAtlas")
+
+
+def test_hosting_needs_the_host_agreement(tmp_path):
+    from eth_account import Account
+
+    from ctiagent.nodes import NodeRequired
+
+    host_key, guest, stranger = (Account.create() for _ in range(3))
+    host = _node_agent(tmp_path, host_key, {guest.address}, role="bank")
+    ask = lambda who, **kw: host.nodes.receive_request(  # noqa: E731
+        *_signed(who, "demande d'hébergement", **{"host": host_key.address, **kw}))
+    follow = lambda who: host.nodes.request_status(  # noqa: E731
+        *_signed(who, "suivi d'hébergement", host=host_key.address))
+
+    assert follow(guest) == {"status": "unknown"}
+    assert ask(guest) == {"status": "pending"}
+    assert follow(guest) == {"status": "pending"}              # aucune adresse avant l'accord
+    with pytest.raises(PermissionError):
+        ask(stranger)
+    with pytest.raises(PermissionError, match="mal adressée"):
+        ask(guest, host=stranger.address)
+    host.nodes.answer(guest.address, False)
+    assert follow(guest) == {"status": "refused"}
+    ask(guest)                                                 # une nouvelle demande reste possible
+    host.nodes.answer(guest.address, True)
+    assert follow(guest) == {"status": "accepted", "rpcUrl": host.s.rpc_url, "ipfsUrl": host.s.ipfs_url}
+    with pytest.raises(ValueError):
+        host.nodes.answer(guest.address, False)                # décision déjà prise
+
+    # Sans nœud associé : pas de publication, et pas d'hébergement d'une autre organisation
+    newcomer = _node_agent(tmp_path, guest, {stranger.address})
+    with pytest.raises(NodeRequired):
+        newcomer.publish([IOC("ipv4", "185.220.101.4")], title="x")
+    with pytest.raises(ValueError, match="pas ses propres nœuds"):
+        newcomer.nodes.receive_request(*_signed(stranger, "demande d'hébergement", host=guest.address))
+
+
+def test_connection_kit_is_complete_and_for_members_only(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from types import SimpleNamespace
+
+    from eth_account import Account
+
+    from ctiagent import membership, nodes
+
+    admin, atlas, stranger = (Account.create() for _ in range(3))
+    net = tmp_path / "network"
+    (net / "ipfs").mkdir(parents=True)
+    (net / "genesis.json").write_text("{}")
+    (net / "ipfs" / "swarm.key").write_text("cle-de-test")
+    monkeypatch.setattr(nodes, "ROOT", tmp_path)
+    monkeypatch.setattr(nodes, "_founder_besu_ids", lambda: {"bank": "aa", "cert": "bb"})
+    monkeypatch.setattr(nodes, "_founder_ipfs", lambda: {"bank": {"ID": "peerBank", "Addrs": ["/ip4/1.2.3.4/tcp/4001"]}})
+    coord = _node_agent(tmp_path, admin, {atlas.address}, role="admin")
+    coord.chain = SimpleNamespace(c={"registry": SimpleNamespace(address="0xRegistre")})
+
+    def call(self, path, purpose, key=atlas.key):
+        import time
+        at = int(time.time())
+        return SimpleNamespace(json=lambda: coord.registry.kit(at, membership.sign_request(purpose, key, at)))
+
+    monkeypatch.setattr(nodes.NodeManager, "_coordinator", call)
+    member = _node_agent(tmp_path, atlas, set())
+    z = zipfile.ZipFile(io.BytesIO(member.nodes.kit()))
+    files = {n.split("/")[1]: z.read(n).decode() for n in z.namelist()}
+    assert set(files) == {"docker-compose.yml", "genesis.json", "swarm.key", "ipfs-init.sh", "LISEZMOI.md"}
+    assert files["swarm.key"] == "cle-de-test" and "peerBank" in files["ipfs-init.sh"]
+    assert "enode://aa@172.28.0.11:30303,enode://bb@172.28.0.14:30303" in files["docker-compose.yml"]
+    assert "127.0.0.1:8608:8545" in files["docker-compose.yml"] and "{" not in files["LISEZMOI.md"]
+    assert all("\r" not in t for t in files.values())
+    with pytest.raises(PermissionError):
+        call(None, "", "kit de connexion", key=stranger.key).json()

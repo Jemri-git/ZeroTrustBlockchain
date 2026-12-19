@@ -115,7 +115,7 @@ Le profil vient du rôle de realm de l'utilisateur :
 |---|---|
 | lecteur | consulter le catalogue, lire et exporter les renseignements déjà accessibles |
 | analyste | + publier, importer des sources (abuse.ch, MISP), relire et voter, exporter vers MISP |
-| responsable | + engager l'organisation : payer un accès en tokens CTI, retirer une publication ; voter sur les adhésions ; sur l'agent du coordinateur, donner un avis sur les demandes et suspendre un membre |
+| responsable | + engager l'organisation : payer un accès en tokens CTI, retirer une publication ; voter sur les adhésions ; choisir les nœuds et répondre aux demandes d'hébergement ; sur l'agent du coordinateur, donner un avis sur les demandes et suspendre un membre |
 
 ```powershell
 agent\.venv\Scripts\python network\setup_keycloak.py demo-users                # lecteur / analyste / responsable de chaque organisation
@@ -129,7 +129,7 @@ agent\.venv\Scripts\python network\setup_keycloak.py remove-user --login alice
 - Le realm impose des mots de passe d'au moins 10 caractères. Après 5 échecs, l'identifiant est bloqué temporairement.
 - Un jeton d'accès dure 5 minutes et le dashboard le renouvelle tout seul. La session Keycloak dure 8 heures au plus, et 30 minutes sans activité.
 - Désactiver un utilisateur dans Keycloak bloque son renouvellement. Son jeton en cours reste valable jusqu'à son expiration, soit 5 minutes au plus.
-- Sans jeton, seules trois routes des agents restent accessibles : la configuration d'authentification, l'annuaire du coordinateur et le dépôt d'un dossier d'adhésion. Ce dépôt est authentifié par la signature du compte candidat.
+- Sans jeton, seules restent accessibles la configuration d'authentification, l'annuaire du coordinateur, le dépôt d'un dossier d'adhésion et les échanges entre agents (votes, kit, nœuds, hébergement), signés par le compte d'un membre actif. Le dépôt d'un dossier est authentifié par la signature du compte candidat.
 
 **Mode local (sans Keycloak).** Avec `$env:CTI_AUTH="local"` avant de lancer les agents, chaque agent gère ses propres comptes, et le dashboard affiche un formulaire identifiant / mot de passe. Dans ce mode, il doit être lié à un agent avec `VITE_AGENT_PORT` :
 - `python -m ctiagent user add|list|remove --role <organisation> ...` ;
@@ -175,7 +175,25 @@ Le parcours suit le cahier des charges : demande, vérification par le coordinat
    - Le contrat admet l'organisation dès que la majorité est atteinte, et la refuse dès qu'elle est hors d'atteinte ou à l'échéance.
    - Les membres voient le nom de la candidate et l'avis du coordinateur, pas son contact.
    - Une organisation refusée peut déposer une nouvelle demande.
-5. **Activation.** Après une demande par formulaire, il n'y a rien à relancer. Après `join`, relancez `serve-all` (ou `ctiagent serve --role acme`). L'organisation peut publier selon ses rôles.
+5. **Nœuds.** Le consortium n'installe pas les nœuds d'une organisation. Une fois admise, un responsable ouvre l'onglet **Mon nœud** et choisit :
+   - **Mes propres nœuds.** Il télécharge le kit de connexion (`genesis.json`, `swarm.key`, `docker-compose.yml`, instructions), lance lui-même `docker compose up -d`, puis indique l'adresse de ses nœuds Besu et IPFS. Si ses nœuds sont déjà reliés au consortium, le kit est inutile.
+   - **Nœud d'un membre.** Il choisit un membre qui a ses propres nœuds. Un responsable de ce membre accepte ou refuse dans son onglet **Mon nœud**.
+6. **Vérification et activation.** L'agent contrôle les nœuds (voir ci-dessous), puis bascule dessus sans redémarrage. Avant cela, il refuse de publier et de demander un accès. Après une demande par `join`, relancez `serve-all` (ou `ctiagent serve --role acme`) pour démarrer l'agent.
+
+### Vérification des nœuds
+
+| Contrôle | Besu | IPFS |
+|---|---|---|
+| Connectivité | nœud joignable, relié à d'autres nœuds | nœud joignable, relié au consortium |
+| Configuration | même bloc d'origine, contrats présents | réseau privé (`swarm.key`), échange d'un fichier d'essai |
+| Synchronisation | 5 blocs de retard au plus, même empreinte de bloc | - |
+| Identité | identifiant du nœud, pas déjà associé à une autre organisation | signature faite avec la clé du nœud |
+
+- L'association est signée avec le compte de l'organisation et enregistrée par le coordinateur, qui refuse un nœud déjà associé à un autre membre.
+- Pour IPFS, la signature prouve que l'organisation contrôle le nœud. Besu n'offre pas d'équivalent : le contrôle repose sur l'accès à son API d'administration, limitée à 127.0.0.1 dans le kit.
+- Le nœud Besu associé **n'est pas validateur** : il copie la chaîne et transmet les transactions. Devenir validateur est une autre décision, prise par plus de la moitié des validateurs (`qbft_proposeValidatorVote`), hors de l'application.
+- Le blocage avant association est fait par l'agent, pas par les contrats.
+- Un nœud Besu de plus occupe 600 Mo à 1 Go de mémoire pendant la copie de la chaîne.
 
 **Suspension.** Le coordinateur peut suspendre un membre immédiatement, avec un motif. Les autres membres votent ensuite pour confirmer, avec la même majorité. Sans confirmation à l'échéance, la suspension est levée. Un membre dont la suspension n'est pas confirmée compte toujours dans la majorité : le coordinateur ne peut pas abaisser le seuil d'un vote en suspendant des membres.
 
@@ -219,7 +237,7 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 |---|---|---|
 | Contrats (Hardhat) | `cd contracts; npx hardhat test` | 48 tests |
 | Couverture des contrats | `npx hardhat coverage` | 94,7 % des lignes, 73 % des branches |
-| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 17 tests |
+| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 20 tests |
 | Agent, bout en bout sur Besu + IPFS (+ Keycloak) | `.venv\Scripts\python -m pytest tests\test_integration.py` | 9 tests (ignorés si le réseau est arrêté) |
 | Parcours d'adhésion | manuel, voir ci-dessous | |
 
@@ -390,7 +408,9 @@ Médiane sur 5 répétitions. Résultats dans `results/agent-pipeline.json`.
 - Les échanges avec les agents passent en HTTP non chiffré : c'est acceptable seulement parce qu'ils écoutent sur 127.0.0.1. Un déploiement réel demande du HTTPS.
 - Le coordinateur garde un pouvoir de filtrage : il peut refuser une demande sans vote. Il choisit aussi seul les 5 membres fondateurs et règle les paramètres des autres contrats.
 - Les comptes de démonstration et leurs clés privées sont dans `network/accounts.json`. Ce sont des clés de laboratoire, à ne jamais réutiliser.
-- Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée.
+- Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée. Le kit relie les nœuds par un réseau Docker, là où un déploiement réel utiliserait Internet ou un VPN.
+- `swarm.key` ferme le réseau IPFS, mais rien ne filtre les nœuds Besu : une liste de nœuds autorisés serait nécessaire en production.
+- Un hébergeur ne peut pas encore mettre fin à un hébergement accepté ; l'organisation hébergée peut changer de nœud à tout moment.
 - Les deux instances MISP partagent un serveur MariaDB et un serveur Valkey pour tenir sur un PC, et communiquent en HTTP sur 127.0.0.1. En production, chaque organisation a la sienne, en HTTPS.
 - L'import URLhaus a été testé jusqu'au refus d'une clé invalide par abuse.ch, mais pas avec une vraie Auth-Key.
 - Non implémentés pour l'instant :

@@ -110,3 +110,5 @@ input.grow { flex: 1; min-width: 260px; }
 .banner.info { background: #dbeafe; color: #1e40af; }
 .join-link { border-top: 1px solid var(--line); padding-top: 12px; margin: 4px 0 0; font-size: 13px; color: var(--grey); display: flex; flex-direction: column; gap: 8px; }
 .steps { padding-left: 18px; margin: 0; font-size: 13.5px; line-height: 1.6; }
+.checks { list-style: none; padding: 0; margin: 0; font-size: 13.5px; line-height: 1.8; }
+.checks .sub { font-weight: 400; }

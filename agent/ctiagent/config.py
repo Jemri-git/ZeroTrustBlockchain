@@ -51,6 +51,9 @@ class Settings:
     deployment_file: Path
     consortium_key: bytes
     data_dir: Path
+    # Nœud d'entrée du consortium, utilisé tant que l'organisation n'a pas associé le sien
+    entry_rpc_url: str = DEFAULT_RPC["admin"]
+    entry_ipfs_url: str = DEFAULT_IPFS["admin"]
     misp_url: str | None = None
     abusech_key: str | None = None
     misp_key: str | None = None
@@ -95,13 +98,19 @@ def load_settings(role: str | None = None) -> Settings:
     data_dir = data_root() / role
     data_dir.mkdir(parents=True, exist_ok=True)
     misp = _misp_access(role)
+    entry_rpc = acct.get("rpcUrl") or DEFAULT_RPC.get(role, DEFAULT_RPC["admin"])
+    entry_ipfs = acct.get("ipfsUrl") or DEFAULT_IPFS.get(role, DEFAULT_IPFS["admin"])
+    node_file = data_dir / "node.json"  # nœuds associés dans l'onglet « Mon nœud »
+    node = json.loads(node_file.read_text(encoding="utf-8")).get("active") or {} if node_file.exists() else {}
     return Settings(
         role=role,
         name=acct["name"],
         address=acct["address"],
         private_key=acct["privateKey"],
-        rpc_url=os.environ.get("CTI_RPC_URL", acct.get("rpcUrl") or DEFAULT_RPC.get(role, DEFAULT_RPC["admin"])),
-        ipfs_url=os.environ.get("CTI_IPFS_URL", acct.get("ipfsUrl") or DEFAULT_IPFS.get(role, DEFAULT_IPFS["admin"])),
+        rpc_url=os.environ.get("CTI_RPC_URL", node.get("rpcUrl") or entry_rpc),
+        ipfs_url=os.environ.get("CTI_IPFS_URL", node.get("ipfsUrl") or entry_ipfs),
+        entry_rpc_url=entry_rpc,
+        entry_ipfs_url=entry_ipfs,
         deployment_file=Path(os.environ.get("CTI_DEPLOYMENT", ROOT / "contracts" / "deployments" / "besu.json")),
         consortium_key=bytes.fromhex(key_file.read_text().strip()),
         data_dir=data_dir,

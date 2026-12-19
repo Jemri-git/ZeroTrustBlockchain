@@ -20,13 +20,15 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
+from requests.exceptions import ConnectionError as NodeUnreachable
 
 from .auth import InvalidToken, KeycloakVerifier, LoginLocked, Session, UserStore, WrongOrganisation, can
 from .chain import ChainError
 from .config import load_settings
 from .crypto import IntegrityError
+from .nodes import NodeRequired
 from .service import Agent, NoKeyYet
 from .sources import FeedError, MispError, from_feed, from_misp_event
 from .stix_utils import IOC
@@ -85,9 +87,28 @@ class MemberVoteIn(BaseModel):
     support: bool
 
 
-class VotesRequestIn(BaseModel):
+class SignedRequestIn(BaseModel):
+    """Demande d'un autre agent, authentifiée par la signature de son compte."""
     at: int
     signature: str = Field(max_length=200)
+
+
+class SignedRecordIn(BaseModel):
+    record: dict
+    signature: str = Field(max_length=200)
+
+
+class NodesIn(BaseModel):
+    rpcUrl: str = Field(min_length=8, max_length=200)
+    ipfsUrl: str = Field(min_length=8, max_length=200)
+
+
+class HostIn(BaseModel):
+    account: str = Field(min_length=42, max_length=42)
+
+
+class HostAnswerIn(BaseModel):
+    accept: bool
 
 
 def create_app(role: str | None = None) -> FastAPI:
@@ -124,6 +145,7 @@ def create_app(role: str | None = None) -> FastAPI:
     def watcher():
         while not stop.is_set():
             try:
+                agent.nodes.follow_request()  # avant la chaîne : utile même si notre nœud est arrêté
                 agent.process_events()
             except Exception as e:  # le service doit survivre à une indisponibilité temporaire
                 log.warning("traitement des événements : %s", e)
@@ -157,6 +179,15 @@ def create_app(role: str | None = None) -> FastAPI:
     @app.exception_handler(ValueError)
     async def _invalid(_req, exc: ValueError):
         return JSONResponse(status_code=400, content={"error": "invalid", "detail": str(exc)})
+
+    @app.exception_handler(NodeRequired)
+    async def _node_required(_req, exc: NodeRequired):
+        return JSONResponse(status_code=409, content={"error": "node", "detail": str(exc)})
+
+    @app.exception_handler(NodeUnreachable)
+    async def _node_down(_req, _exc: NodeUnreachable):
+        return JSONResponse(status_code=503, content={"error": "node-down",
+                            "detail": f"le nœud Besu utilisé par votre organisation ne répond pas ({agent.s.rpc_url})"})
 
     @app.exception_handler(NoKeyYet)
     async def _nokey(_req, exc: NoKeyYet):
@@ -192,7 +223,7 @@ def create_app(role: str | None = None) -> FastAPI:
 
     def me(session: Session) -> dict:
         return {"login": session.login, "profile": session.profile, "organization": agent.s.name,
-                "permissions": sorted(p for p in ("read", "publish", "review", "misp", "access", "revoke", "membership")
+                "permissions": sorted(p for p in ("read", "publish", "review", "misp", "access", "revoke", "membership", "node")
                                       if can(session.profile, p))}
 
     @app.get("/auth/me")
@@ -203,7 +234,7 @@ def create_app(role: str | None = None) -> FastAPI:
     def status(_: Session = need("read")):
         return {"profile": agent.profile(), "block": agent.chain.w3.eth.block_number,
                 "ipfs": agent.ipfs.is_up(), "contracts": {k: v.address for k, v in agent.chain.c.items()},
-                "misp": bool(agent.s.misp_url)}
+                "misp": bool(agent.s.misp_url), "node": agent.nodes.state()}
 
     # ---- adhésion (agent du coordinateur) -------------------------------------------------
     # POST /organizations est appelé par une organisation candidate : le dossier est authentifié
@@ -220,7 +251,7 @@ def create_app(role: str | None = None) -> FastAPI:
 
     # Appelé par l'agent d'un membre, authentifié par la signature de son compte
     @app.post("/organizations/votes")
-    def ballots_for(body: VotesRequestIn):
+    def ballots_for(body: SignedRequestIn):
         return agent.ballots_for(body.at, body.signature)
 
     @app.get("/membership/votes")
@@ -241,6 +272,57 @@ def create_app(role: str | None = None) -> FastAPI:
             raise HTTPException(400, "une justification est requise pour un refus ou une suspension")
         return agent.decide(account, body.action, body.justification, contributor=body.contributor,
                             reviewer=body.reviewer, consumer=body.consumer)
+
+    # ---- nœuds des organisations ------------------------------------------------------------
+    # Chez le coordinateur : appelées par l'agent d'un membre actif, qui signe sa demande
+
+    @app.post("/organizations/kit")
+    def connection_kit(body: SignedRequestIn):
+        return agent.registry.kit(body.at, body.signature)
+
+    @app.post("/organizations/hosts")
+    def possible_hosts(body: SignedRequestIn):
+        return agent.registry.hosts(body.at, body.signature)
+
+    @app.post("/organizations/nodes")
+    def register_nodes(body: SignedRecordIn):
+        return agent.registry.associate(body.record, body.signature)
+
+    # Chez un membre hébergeur : appelées par l'agent de l'organisation qui demande l'hébergement
+
+    @app.post("/hosting/requests")
+    def hosting_request(body: SignedRecordIn):
+        return agent.nodes.receive_request(body.record, body.signature)
+
+    @app.post("/hosting/status")
+    def hosting_status(body: SignedRecordIn):
+        return agent.nodes.request_status(body.record, body.signature)
+
+    # Onglet « Mon nœud » du dashboard
+
+    @app.get("/node")
+    def node(_: Session = need("read")):
+        return agent.nodes.view()
+
+    @app.get("/node/kit")
+    def node_kit(_: Session = need("node")):
+        return Response(agent.nodes.kit(), media_type="application/zip")
+
+    @app.post("/node")
+    def associate_node(body: NodesIn, _: Session = need("node")):
+        return agent.nodes.associate(body.rpcUrl, body.ipfsUrl)
+
+    @app.get("/node/hosts")
+    def hosts(_: Session = need("node")):
+        return agent.nodes.hosts()
+
+    @app.post("/node/host")
+    def ask_host(body: HostIn, _: Session = need("node")):
+        return agent.nodes.ask_host(body.account)
+
+    @app.post("/hosting/{account}")
+    def answer_guest(account: str, body: HostAnswerIn, _: Session = need("node")):
+        return agent.nodes.answer(account, body.accept)
 
     @app.get("/directory")
     def directory():

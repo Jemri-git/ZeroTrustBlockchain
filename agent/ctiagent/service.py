@@ -16,6 +16,7 @@ from . import crypto, membership
 from .chain import TLP_NAMES, Chain, ChainError
 from .config import Settings
 from .ipfs import IPFSClient
+from .nodes import REQUEST_TTL, NodeManager, NodeRegistry
 from .sources import MispError, push_to_misp
 from .stix_utils import IOC, build_bundle, bundle_to_bytes, iocs_from_bundle, report_title, sanitize, to_wazuh_cdb
 
@@ -39,6 +40,8 @@ class Agent:
         self._keys_file = settings.data_dir / f"package_keys-{registry[2:10].lower()}.json"
         self._keys: dict[str, str] = self._read_keys()
         self._last_block = -1
+        self.nodes = NodeManager(self)
+        self.registry = NodeRegistry(self)
         self._ballots_to_close: dict[str, int] = {}  # votes d'adhésion ouverts : compte → échéance
 
     # ------------------------------------------------------------ clés locales
@@ -178,6 +181,18 @@ class Agent:
         if not self.is_coordinator:
             raise PermissionError("réservé à l'agent du coordinateur")
 
+    def active_signer(self, purpose: str, at: int, signature: str, record: dict | None = None) -> str:
+        """Compte qui a signé une demande reçue d'un autre agent ; il doit être un membre actif."""
+        if not isinstance(at, int) or abs(time.time() - at) > REQUEST_TTL:
+            raise PermissionError("demande expirée")
+        try:
+            signer = membership.request_signer(purpose, at, signature, record)
+        except Exception:
+            raise PermissionError("signature illisible") from None
+        if self.participant(signer)["status"] != "Active":
+            raise PermissionError("réservé aux membres actifs du consortium")
+        return signer
+
     def receive_dossier(self, dossier: dict, signature: str) -> dict:
         """Étape 2 (début) : vérifie qu'un dossier correspond à une demande inscrite sur la chaîne."""
         self._require_coordinator()
@@ -293,14 +308,7 @@ class Agent:
         Le contact et le reste du dossier ne sont pas transmis.
         """
         self._require_coordinator()
-        if abs(time.time() - at) > 120:
-            raise PermissionError("demande expirée")
-        try:
-            reader = membership.votes_request_signer(at, signature)
-        except Exception:
-            raise PermissionError("signature illisible") from None
-        if self.participant(reader)["status"] != "Active":
-            raise PermissionError("réservé aux membres actifs du consortium")
+        self.active_signer("lecture des votes d'adhésion", at, signature)
         last = {d["account"]: d["justification"] for d in self.dossiers.decisions()}
         out = []
         for a in self.chain.call("participants", "members"):
@@ -326,7 +334,7 @@ class Agent:
             at = int(time.time())
             try:
                 r = httpx.post(f"{self.s.coordinator_url}/organizations/votes", timeout=10,
-                               json={"at": at, "signature": membership.sign_votes_request(self.s.private_key, at)})
+                               json={"at": at, "signature": membership.sign_request("lecture des votes d'adhésion", self.s.private_key, at)})
                 known = {d["account"]: d for d in r.json()} if r.status_code == 200 else {}
             except (httpx.HTTPError, ValueError):
                 known = {}  # coordinateur absent : le vote reste possible, avec l'identifiant opaque
@@ -417,6 +425,7 @@ class Agent:
         observed_at: datetime | None = None,
     ) -> dict:
         """Anonymise, chiffre, dépose sur IPFS et inscrit la preuve sur la chaîne."""
+        self.nodes.require()
         tlp = tlp.upper()
         if tlp not in TLP_NAMES:
             raise ValueError(f"TLP inconnu : {tlp}")
@@ -555,6 +564,7 @@ class Agent:
     # ------------------------------------------------------------ consultation
 
     def request_access(self, intel_id: int) -> dict:
+        self.nodes.require()
         info = self.chain.intel(intel_id)
         fee = 0
         if info["tlp"] == "AMBER":

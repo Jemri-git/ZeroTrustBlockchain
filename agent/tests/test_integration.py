@@ -159,7 +159,7 @@ def test_api_requires_login_and_respects_profiles(monkeypatch):
         assert org.post("/intel/1/access", headers=analyst).status_code == 403  # dépense de tokens
         assert org.post("/intel/1/revoke", headers=analyst).status_code == 403
         assert org.get("/auth/me", headers=manager).json()["permissions"] == \
-            ["access", "membership", "misp", "publish", "read", "review", "revoke"]
+            ["access", "membership", "misp", "node", "publish", "read", "review", "revoke"]
 
         # décisions d'adhésion : profil responsable ET agent du coordinateur
         decision = {"action": "suspend", "justification": "test"}

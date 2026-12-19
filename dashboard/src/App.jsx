@@ -73,6 +73,7 @@ export default function App() {
   const [status, setStatus] = useState(null);
   const [catalog, setCatalog] = useState([]);
   const [error, setError] = useState(null);
+  const [nodeDown, setNodeDown] = useState(false);
   const [toast, setToast] = useState(null);
 
   // Une réponse arrivée après un changement de session est ignorée, et on ne relance pas
@@ -88,8 +89,11 @@ export default function App() {
       setStatus(s);
       setCatalog(c);
       setError(null);
+      setNodeDown(false);
     } catch (e) {
-      if (current.current === api) setError(`Agent ${session.organization} injoignable sur le port ${port} : ${e.message}`);
+      if (current.current !== api) return;
+      setError(e.kind === "node-down" ? `${e.message}. Voir l'onglet « Mon nœud ».` : `Agent ${session.organization} injoignable sur le port ${port} : ${e.message}`);
+      if (e.kind === "node-down") setNodeDown(true);
     } finally {
       if (current.current === api) inFlight.current = false;
     }
@@ -124,7 +128,8 @@ export default function App() {
     : [["catalog", "Catalogue"], isActive && perms.has("publish") && ["publish", "Publier"],
       isActive && perms.has("review") && ["reviews", `Mes relectures${pendingReviews ? ` (${pendingReviews})` : ""}`],
       isActive && ["votes", `Adhésions${pendingVotes ? ` (${pendingVotes})` : ""}`],
-      ["consortium", "Consortium"]]).filter(Boolean);
+      ["consortium", "Consortium"],
+      (isActive || nodeDown) && ["node", `Mon nœud${status?.node?.requests ? ` (${status.node.requests})` : ""}`]]).filter(Boolean);
   useEffect(() => {
     if (status && !tabs.some(([k]) => k === tab)) setTab("catalog");
   }, [status, tab]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -181,6 +186,9 @@ export default function App() {
       {status?.profile?.status === "Voting" && status.profile.ballot && (
         <div className="banner info">Le coordinateur a donné un avis favorable. Les membres votent : <VoteCount b={status.profile.ballot} />, jusqu'au {fmtDate(status.profile.ballot.deadline)}.</div>
       )}
+      {isActive && !isCoordinator && status.node && !status.node.mode && tab !== "node" && (
+        <div className="banner info">Votre organisation est admise. Pour publier et demander des accès, associez d'abord un nœud. <button className="ghost" onClick={() => setTab("node")}>Ouvrir « Mon nœud »</button></div>
+      )}
       {status?.profile?.status === "Suspended" && (
         <div className="banner err">Votre organisation est suspendue par le coordinateur.{status.profile.ballot && <> Les autres membres votent pour confirmer ou lever cette suspension, jusqu'au {fmtDate(status.profile.ballot.deadline)}.</>}</div>
       )}
@@ -199,6 +207,7 @@ export default function App() {
         {tab === "publish" && <Publish api={api} run={run} hasMisp={!!status?.misp} onDone={() => setTab("catalog")} />}
         {tab === "reviews" && <Reviews items={catalog.filter((i) => i.isReviewer)} api={api} run={run} />}
         {tab === "consortium" && <Consortium />}
+        {tab === "node" && <MyNode api={api} notify={notify} refresh={refresh} />}
         {tab === "votes" && isActive && <MemberVotes votes={memberVotes} reload={loadVotes} api={api} notify={notify} />}
         {tab === "membership" && isCoordinator && <Membership api={api} notify={notify} />}
       </main>
@@ -506,6 +515,158 @@ function VoteCount({ b }) {
 }
 
 /** Onglet des membres : votes sur les admissions et les suspensions. */
+/** Nœuds de l'organisation : les siens (kit, association) ou ceux d'un membre qui l'héberge. */
+function MyNode({ api, notify, refresh }) {
+  const canManage = useCan()("node");
+  const [n, setN] = useState(null);
+  const [err, setErr] = useState(null);
+  const [choice, setChoice] = useState(null);
+  const load = useCallback(() => api.node().then((r) => { setN(r); setErr(null); }).catch((e) => setErr(e.message)), [api]);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 6000);
+    return () => clearInterval(t);
+  }, [load]);
+  if (!n) return err ? <p className="ko">{err}</p> : <p>Chargement…</p>;
+  const done = () => { setChoice(null); load(); refresh(); };
+  const requests = n.guests.filter((g) => g.status === "pending");
+  const guests = n.guests.filter((g) => g.status === "accepted");
+  const answer = async (g, accept) => {
+    try {
+      await api.answerGuest(g.account, accept);
+      notify(accept ? `${g.name || "L'organisation"} peut utiliser vos nœuds` : "Demande refusée");
+      load();
+    } catch (e) { notify(e.message, "err"); }
+  };
+  return (
+    <div className="membership">
+      <h3>Nœuds utilisés par votre organisation</h3>
+      {n.mode ? (
+        <div className="card">
+          <b>{n.mode === "own" ? "Nœuds propres à votre organisation" : `Nœuds de ${n.host}, qui héberge votre organisation`}</b>
+          <dl className="proof">
+            <dt>Nœud Besu</dt>
+            <dd>{n.besu ? <span className="ok">✓ en ligne</span> : <span className="ko">✗ ne répond pas</span>} <span className="mono">{n.rpcUrl}</span>
+              {n.besu && ` · bloc ${n.block} · ${n.peers} nœud(s) relié(s)`}{n.validator === false && " · non validateur"}{n.validator && " · validateur"}</dd>
+            <dt>Nœud IPFS</dt>
+            <dd>{n.ipfs ? <span className="ok">✓ en ligne</span> : <span className="ko">✗ ne répond pas</span>} <span className="mono">{n.ipfsUrl}</span></dd>
+            {n.since && <><dt>Associés le</dt><dd>{fmtDate(n.since)}</dd></>}
+          </dl>
+        </div>
+      ) : (
+        <p>Aucun nœud associé : votre organisation ne peut pas encore publier ni demander d'accès. Choisissez l'une des deux solutions.</p>
+      )}
+      {n.pending && (
+        <div className={`banner ${n.pending.status === "refused" ? "err" : "info"}`}>
+          {n.pending.status === "refused" ? `${n.pending.name} a refusé de vous héberger. Choisissez un autre membre ou vos propres nœuds.`
+            : `Demande d'hébergement envoyée à ${n.pending.name}. Vos accès s'ouvriront dès son accord.`}
+        </div>
+      )}
+      {!canManage && !n.mode && <p className="sub">Ce choix engage l'organisation : il est réservé à un responsable.</p>}
+      {canManage && n.suggested && n.configurable && (
+        <>
+          <div className="row">
+            <button className={choice === "own" ? "" : "ghost"} onClick={() => setChoice("own")}>{n.mode === "own" ? "Changer de nœuds" : n.mode ? "Passer à mes propres nœuds" : "Mes propres nœuds"}</button>
+            <button className={choice === "host" ? "" : "ghost"} onClick={() => setChoice("host")}>{n.mode ? "Être hébergé par un membre" : "Nœud d'un membre"}</button>
+          </div>
+          {choice === "own" && <OwnNode api={api} suggested={n.suggested} notify={notify} done={() => { load(); refresh(); }} />}
+          {choice === "host" && <HostChoice api={api} notify={notify} done={done} />}
+        </>
+      )}
+      {n.canHost && (
+        <>
+          <h3>Organisations hébergées ({guests.length})</h3>
+          {requests.map((g) => (
+            <div className="card pending" key={g.account}>
+              <b>{g.name || short(g.account)} demande à utiliser vos nœuds</b>
+              <p className="sub">Ses transactions et ses fichiers chiffrés passeront par vos machines. Ses fichiers restent chiffrés et vous ne pourrez pas signer à sa place.</p>
+              {canManage ? (
+                <div className="row">
+                  <button onClick={() => answer(g, true)}>Accepter</button>
+                  <button className="danger" onClick={() => answer(g, false)}>Refuser</button>
+                </div>
+              ) : <p className="sub">Réponse réservée à un responsable.</p>}
+            </div>
+          ))}
+          {guests.length > 0 ? <div className="card"><ul>{guests.map((g) => <li key={g.account}>{g.name || short(g.account)}</li>)}</ul></div>
+            : !requests.length && <div className="empty">Aucune organisation n'utilise vos nœuds.</div>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function OwnNode({ api, suggested, notify, done }) {
+  const [f, setF] = useState(suggested);
+  const [busy, setBusy] = useState(false);
+  const [checks, setChecks] = useState([]);
+  const download = async () => {
+    try {
+      const url = URL.createObjectURL(await api.nodeKit());
+      const a = Object.assign(document.createElement("a"), { href: url, download: "cti-kit-connexion.zip" });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) { notify(e.message, "err"); }
+  };
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await api.associateNode(f);
+      setChecks(r.checks);
+      if (r.associated) { notify("Nœuds vérifiés et associés : votre agent les utilise maintenant"); done(); }
+    } catch (x) { notify(x.message, "err"); } finally { setBusy(false); }
+  };
+  return (
+    <form className="form" onSubmit={submit}>
+      <div><b>1. Installer les nœuds</b>
+        <p className="sub">Si vos nœuds ne sont pas encore reliés au consortium, téléchargez le kit, décompressez-le, puis lancez <code>docker compose up -d</code> dans son dossier. Il contient une clé secrète du réseau : ne le diffusez pas.</p>
+        <button type="button" className="ghost" onClick={download}>Télécharger le kit de connexion</button></div>
+      <b>2. Associer les nœuds</b>
+      <label>Adresse du nœud Besu (RPC)
+        <input required type="url" value={f.rpcUrl} onChange={(e) => setF({ ...f, rpcUrl: e.target.value })} /></label>
+      <label>Adresse du nœud IPFS (API)
+        <input required type="url" value={f.ipfsUrl} onChange={(e) => setF({ ...f, ipfsUrl: e.target.value })} /></label>
+      <div><button disabled={busy}>{busy ? "Vérification…" : "Vérifier et associer"}</button></div>
+      {checks.length > 0 && (
+        <ul className="checks">{checks.map((c) => (
+          <li key={c.label} className={c.ok ? "ok" : "ko"}>{c.ok ? "✓" : "✗"} {c.label}<span className="sub"> : {c.detail}</span></li>
+        ))}</ul>
+      )}
+    </form>
+  );
+}
+
+function HostChoice({ api, notify, done }) {
+  const [hosts, setHosts] = useState(null);
+  const [account, setAccount] = useState("");
+  const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.nodeHosts().then(setHosts).catch((e) => setErr(e.message)); }, [api]);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.askHost(account);
+      notify("Demande d'hébergement envoyée");
+      done();
+    } catch (x) { notify(x.message, "err"); setBusy(false); }
+  };
+  if (err) return <p className="ko">{err}</p>;
+  if (!hosts) return <p>Chargement…</p>;
+  return (
+    <form className="form" onSubmit={submit}>
+      <p className="sub">Rien à installer, mais vous dépendrez de ce membre : si ses nœuds s'arrêtent, vous serez coupés du réseau. Il pourra voir votre activité, pas lire vos contenus chiffrés.</p>
+      <label>Membre hébergeur
+        <select required value={account} onChange={(e) => setAccount(e.target.value)}>
+          <option value="">Choisir…</option>
+          {hosts.map((h) => <option key={h.account} value={h.account}>{h.name}</option>)}
+        </select></label>
+      <div><button disabled={busy || !account}>{busy ? "Envoi…" : "Demander l'hébergement"}</button></div>
+    </form>
+  );
+}
+
 function MemberVotes({ votes, reload, api, notify }) {
   const canVote = useCan()("membership");
   const [busy, setBusy] = useState(false);

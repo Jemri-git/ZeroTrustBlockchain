@@ -39,6 +39,7 @@ PERMISSIONS = {
     "access": {"responsable"},
     "revoke": {"responsable"},
     "membership": {"responsable"},
+    "node": {"responsable"},
 }
 
 SESSION_TTL = 8 * 3600
