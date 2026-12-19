@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -61,18 +63,47 @@ class Agent:
     def _read_keys(self) -> dict[str, str]:
         return json.loads(self._keys_file.read_text(encoding="utf-8")) if self._keys_file.exists() else {}
 
-    def _save_package_key(self, intel_id: int, key: bytes) -> None:
+    # Publications simultanées et surveillance de la chaîne écrivent dans le même fichier.
+    _keys_lock = threading.Lock()
+
+    def _update_keys(self, add: dict[str, str], drop: str | None = None) -> None:
         # Un autre processus de la même organisation (script, test) a pu ajouter des clés :
         # on repart du fichier pour ne pas les effacer, et on le remplace d'un seul coup.
-        self._keys = {**self._keys, **self._read_keys(), str(intel_id): key.hex()}
-        tmp = self._keys_file.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
-        tmp.write_text(json.dumps(self._keys, indent=2), encoding="utf-8")
-        tmp.replace(self._keys_file)
+        with self._keys_lock:
+            keys = {**self._keys, **self._read_keys(), **add}
+            keys.pop(drop, None)
+            tmp = self._keys_file.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
+            with tmp.open("w", encoding="utf-8") as f:
+                json.dump(keys, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())  # sur le disque avant de continuer, même en cas de coupure
+            tmp.replace(self._keys_file)
+            self._keys = keys
+
+    @staticmethod
+    def _pending(cipher_hash: bytes) -> str:
+        """Nom provisoire d'une clé, tant que le numéro du renseignement n'est pas connu."""
+        return "pending:" + cipher_hash.hex()
+
+    def _save_package_key(self, intel_id: int, key: bytes, pending: str | None = None) -> None:
+        self._update_keys({str(intel_id): key.hex()}, drop=pending)
 
     def _own_key(self, intel_id: int) -> str | None:
-        """Clé d'un paquet produit ici ; le fichier est relu si elle n'est pas encore connue."""
+        """Clé d'un paquet produit ici ; le fichier est relu si elle n'est pas encore connue.
+
+        Si l'agent s'est arrêté entre l'envoi de la transaction et sa confirmation, la clé est encore
+        rangée sous l'empreinte du paquet : elle est alors rattachée à son numéro.
+        """
         if str(intel_id) not in self._keys:
-            self._keys = {**self._keys, **self._read_keys()}
+            with self._keys_lock:
+                self._keys = {**self._keys, **self._read_keys()}
+            if str(intel_id) not in self._keys and any(k.startswith("pending:") for k in self._keys):
+                info = self.chain.intel(intel_id)
+                pending = self._pending(bytes.fromhex(info["cipherHash"][2:]))
+                key = self._keys.get(pending)
+                if key and info["producer"] == self.s.address:
+                    self._save_package_key(intel_id, bytes.fromhex(key), pending)
+                    log.info("clé du renseignement %s retrouvée après une interruption", intel_id)
         return self._keys.get(str(intel_id))
 
     # ------------------------------------------------------------ adhésion (organisation)
@@ -444,13 +475,20 @@ class Agent:
 
         # Horodatage d'observation strictement inférieur au bloc (contrainte du contrat)
         observed_ts = min(int(observed_at.timestamp()), int(time.time()) - 5)
-        receipt = self.chain.send(
-            self.chain.c["registry"].functions.submitIntel(
-                cid, cipher_hash, dedup, TLP_NAMES.index(tlp), intel_type, observed_ts
+        # La clé est enregistrée AVANT l'envoi : si l'agent s'arrête ensuite, la publication reste lisible.
+        pending = self._pending(cipher_hash)
+        self._update_keys({pending: key.hex()})
+        try:
+            receipt = self.chain.send(
+                self.chain.c["registry"].functions.submitIntel(
+                    cid, cipher_hash, dedup, TLP_NAMES.index(tlp), intel_type, observed_ts
+                )
             )
-        )
+        except ChainError:  # refus certain du contrat ; toute autre erreur laisse un doute, la clé est gardée
+            self._update_keys({}, drop=pending)
+            raise
         intel_id = self.chain.events(receipt, "registry", "IntelSubmitted")[0]["intelId"]
-        self._save_package_key(intel_id, key)
+        self._save_package_key(intel_id, key, pending)
         reviewers = self.chain.events(receipt, "validation", "ReviewOpened")[0]["reviewers"]
         for r in reviewers:
             self._deliver_key(intel_id, r)
