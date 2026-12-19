@@ -218,6 +218,57 @@ def test_package_keys_are_shared_between_processes(tmp_path):
     assert first._own_key(3) is None
 
 
+def test_package_key_survives_a_stop_during_publication(tmp_path):
+    """La clé est sur le disque avant l'envoi, puis rattachée à son numéro après un redémarrage."""
+    from types import SimpleNamespace
+
+    from ctiagent.chain import ChainError
+    from ctiagent.service import Agent
+
+    me, sent = "0xBanque", {}
+
+    class FakeChain:
+        c = {"registry": SimpleNamespace(functions=SimpleNamespace(
+            submitIntel=lambda cid, h, *a: sent.update(hash=h)))}
+        error = KeyboardInterrupt  # arrêt brutal pendant l'attente de la confirmation
+        producer = me
+
+        def send(self, fn):
+            raise self.error
+
+        def intel(self, iid):
+            return {"producer": self.producer, "cipherHash": "0x" + (sent["hash"] if iid == 1 else b"\x09" * 32).hex()}
+
+    def agent():
+        a = Agent.__new__(Agent)
+        a.s = SimpleNamespace(address=me, name="Banque", consortium_key=b"k" * 32)
+        a.chain, a.nodes = FakeChain(), SimpleNamespace(require=lambda: None)
+        a.ipfs = SimpleNamespace(add=lambda data: sent.update(package=data) or "cid")
+        a._keys_file = tmp_path / "package_keys.json"
+        a._keys = a._read_keys()
+        return a
+
+    iocs = [IOC("domain", "evil-example-phish.com", "test")]
+    with pytest.raises(KeyboardInterrupt):
+        agent().publish(iocs, title="Coupure")
+
+    other = agent()
+    other.chain.producer = "0xAutre"  # un autre membre qui recopie l'empreinte n'obtient pas la clé
+    assert other._own_key(1) is None
+
+    back = agent()  # redémarrage
+    assert back._own_key(2) is None
+    key = back._own_key(1)
+    assert b"evil-example-phish.com" in crypto.decrypt_package(sent["package"], bytes.fromhex(key))
+    assert agent()._keys == {"1": key}  # rattachée, sans entrée provisoire restante
+
+    refused = agent()  # refus du contrat (doublon) : aucune clé inutile ne reste
+    refused.chain.error = ChainError
+    with pytest.raises(ChainError):
+        refused.publish(iocs, title="Doublon")
+    assert agent()._keys == {"1": key}
+
+
 def test_join_form_is_checked_before_anything_is_created(tmp_path, monkeypatch):
     """Nom déjà pris, champs invalides ou coordinateur absent : aucun compte n'est créé."""
     import json

@@ -237,7 +237,7 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 |---|---|---|
 | Contrats (Hardhat) | `cd contracts; npx hardhat test` | 48 tests |
 | Couverture des contrats | `npx hardhat coverage` | 94,7 % des lignes, 73 % des branches |
-| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 20 tests |
+| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 21 tests |
 | Agent, bout en bout sur Besu + IPFS (+ Keycloak) | `.venv\Scripts\python -m pytest tests\test_integration.py` | 9 tests (ignorés si le réseau est arrêté) |
 | Parcours d'adhésion | manuel, voir ci-dessous | |
 
