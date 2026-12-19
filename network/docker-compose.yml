@@ -1,6 +1,7 @@
-# Réseau de laboratoire CTI-Chain : 4 validateurs Besu (QBFT), 1 nœud IPFS privé et Keycloak
-# (identité des utilisateurs des organisations, realm « cti-chain »).
+# Réseau de laboratoire CTI-Chain : 4 validateurs Besu (QBFT), 4 nœuds IPFS privés (un par
+# organisation, reliés en essaim privé) et Keycloak (identité des utilisateurs, realm « cti-chain »).
 # Prérequis : python network/setup_network.py (génère genesis.json, nodes/, .env, ipfs/swarm.key)
+# Après le démarrage : python network/ipfs_peering.py (relie les nœuds IPFS entre eux)
 #
 # Chaque nœud représente une organisation (banque, hôpital, télécom, CERT). En laboratoire
 # ils tournent sur la même machine : l'indépendance réelle des opérateurs n'est pas démontrée.
@@ -24,6 +25,14 @@ x-besu: &besu
     - --p2p-port=30303
     - --bootnodes=${BOOTNODE}
     - --logging=INFO
+
+# Nœud IPFS privé : n'accepte que les pairs qui ont la clé de l'essaim (swarm.key).
+x-ipfs: &ipfs
+  image: ipfs/kubo:v0.32.1
+  restart: unless-stopped
+  environment:
+    LIBP2P_FORCE_PNET: "1"     # refuse tout pair hors de l'essaim privé
+    IPFS_PROFILE: server
 
 services:
   besu-bank:
@@ -66,20 +75,47 @@ services:
     ports: ["8575:8545"]
     networks: { cti: { ipv4_address: 172.28.0.14 } }
 
-  ipfs:
-    image: ipfs/kubo:v0.32.1
-    container_name: cti-ipfs
-    restart: unless-stopped
-    environment:
-      LIBP2P_FORCE_PNET: "1"     # refuse tout pair hors de l'essaim privé
-      IPFS_PROFILE: server
+  # Un nœud IPFS par organisation. L'API n'est ouverte qu'à la machine (127.0.0.1) ; les
+  # nœuds échangent les paquets chiffrés entre eux sur le port 4001 du réseau Docker.
+  ipfs-bank:
+    <<: *ipfs
+    container_name: cti-ipfs-bank
     volumes:
       - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
       - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
-      - ipfs-data:/data/ipfs
-    ports:
-      - "127.0.0.1:5001:5001"   # API, accessible uniquement depuis la machine
+      - ipfs-data:/data/ipfs          # volume de l'ancien nœud unique : son contenu est conservé
+    ports: ["127.0.0.1:5001:5001"]
     networks: { cti: { ipv4_address: 172.28.0.20 } }
+
+  ipfs-hospital:
+    <<: *ipfs
+    container_name: cti-ipfs-hospital
+    volumes:
+      - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
+      - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
+      - ipfs-hospital:/data/ipfs
+    ports: ["127.0.0.1:5011:5001"]
+    networks: { cti: { ipv4_address: 172.28.0.21 } }
+
+  ipfs-telecom:
+    <<: *ipfs
+    container_name: cti-ipfs-telecom
+    volumes:
+      - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
+      - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
+      - ipfs-telecom:/data/ipfs
+    ports: ["127.0.0.1:5021:5001"]
+    networks: { cti: { ipv4_address: 172.28.0.22 } }
+
+  ipfs-cert:
+    <<: *ipfs
+    container_name: cti-ipfs-cert
+    volumes:
+      - ./ipfs/swarm.key:/data/ipfs/swarm.key:ro
+      - ./ipfs/init.sh:/container-init.d/001-private.sh:ro
+      - ipfs-cert:/data/ipfs
+    ports: ["127.0.0.1:5031:5001"]
+    networks: { cti: { ipv4_address: 172.28.0.23 } }
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.7.5
@@ -105,6 +141,9 @@ volumes:
   besu-telecom:
   besu-cert:
   ipfs-data:
+  ipfs-hospital:
+  ipfs-telecom:
+  ipfs-cert:
   keycloak-data:
 
 networks:

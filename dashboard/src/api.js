@@ -1,37 +1,54 @@
-// Appels à l'agent local de l'organisation sélectionnée.
+// Appels à l'agent local de l'organisation du compte connecté.
 // L'agent détient les clés : le navigateur ne manipule aucun secret.
 
-// Coordinateur et organisations de démonstration ; les organisations admises ensuite
-// sont ajoutées à partir de l'annuaire du coordinateur (loadOrgs).
-export const COORDINATOR = { role: "admin", name: "Coordinateur", port: 8100 };
-export const ORGS = [
-  COORDINATOR,
-  { role: "bank", name: "Banque", port: 8101 },
-  { role: "hospital", name: "Hôpital", port: 8102 },
-  { role: "telecom", name: "Télécom", port: 8103 },
-  { role: "cert", name: "CERT", port: 8104 },
-  { role: "mallory", name: "Mallory Corp", port: 8105 },
-];
+const COORDINATOR_PORT = 8100;
+// Agents du coordinateur et des organisations de démonstration ; ceux des organisations
+// inscrites ensuite sont lus dans l'annuaire et auprès du service d'inscription.
+const KNOWN_PORTS = [COORDINATOR_PORT, 8101, 8102, 8103, 8104, 8105];
 
 /** Annuaire public du coordinateur : comptes admis, nom, identifiant opaque, agent. */
 export async function directory() {
-  const res = await fetch(`http://127.0.0.1:${COORDINATOR.port}/directory`);
+  const res = await fetch(`http://127.0.0.1:${COORDINATOR_PORT}/directory`);
   if (!res.ok) throw new Error(`annuaire indisponible (HTTP ${res.status})`);
   return res.json();
 }
 
-/** Liste du sélecteur : organisations connues + organisations admises ayant un agent local. */
-export async function loadOrgs() {
-  const known = new Set(ORGS.map((o) => o.port));
-  const extra = [];
-  for (const e of await directory()) {
-    const port = Number(new URL(e.agentUrl || "http://x").port);
-    if (port && !known.has(port)) {
-      extra.push({ role: e.account, name: e.name, port });
-      known.add(port);
-    }
+// Service d'inscription : formulaire « Rejoindre le consortium »
+const WELCOME = "http://127.0.0.1:8099";
+
+/** Dépose une demande d'adhésion : compte, demande sur la chaîne, dossier au coordinateur. */
+export async function joinConsortium(body) {
+  let res;
+  try {
+    res = await fetch(`${WELCOME}/join`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error("service d'inscription injoignable : relancez les agents avec « serve-all »");
   }
-  return [...ORGS, ...extra];
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "certains champs sont invalides");
+  return data;
+}
+
+/** Configuration d'authentification du consortium, lue auprès du premier agent qui répond. */
+export async function consortiumAuth() {
+  for (const port of KNOWN_PORTS) {
+    const cfg = await authConfig(port).catch(() => null);
+    if (cfg) return cfg;
+  }
+  throw new Error("aucun agent ne répond : lancez les agents avec « serve-all »");
+}
+
+/** Port de l'agent de l'organisation indiquée par le compte connecté, même si elle attend son admission. */
+export async function findAgent(organization) {
+  const serves = async (port) => {
+    if ((await authConfig(port)).organization !== organization) throw new Error("autre organisation");
+    return port;
+  };
+  const known = await Promise.any(KNOWN_PORTS.map(serves)).catch(() => null);
+  if (known) return known;
+  const listed = (await directory().catch(() => [])).map((e) => Number(new URL(e.agentUrl || "http://x").port));
+  const joined = (await fetch(`${WELCOME}/agents`).then((r) => r.json()).catch(() => [])).map((a) => a.port);
+  return Promise.any([...new Set([...listed, ...joined])].filter(Boolean).map(serves)).catch(() => null);
 }
 
 export class ApiError extends Error {
@@ -42,8 +59,8 @@ export class ApiError extends Error {
   }
 }
 
-// Mode « une organisation » : le dashboard est lié à un seul agent (VITE_AGENT_PORT), sans
-// sélecteur. Sans cette variable, mode démo : on choisit l'organisation dans une liste.
+// Dashboard lié à un seul agent (VITE_AGENT_PORT). Sans cette variable, l'agent est celui de
+// l'organisation du compte Keycloak connecté.
 export const BOUND_PORT = Number(import.meta.env.VITE_AGENT_PORT) || null;
 
 // Session de l'utilisateur, par agent, dans sessionStorage (effacée à la fermeture de l'onglet)
@@ -84,6 +101,17 @@ export function agentApi(port, token, onUnauthorized) {
     return data;
   };
   return {
+    node: () => req("GET", "/node"),
+    associateNode: (body) => req("POST", "/node", body),
+    nodeHosts: () => req("GET", "/node/hosts"),
+    askHost: (account) => req("POST", "/node/host", { account }),
+    answerGuest: (account, accept) => req("POST", `/hosting/${account}`, { accept }),
+    nodeKit: async () => {
+      const t = typeof token === "function" ? await token() : token;
+      const res = await fetch(`${base}/node/kit`, { headers: { Authorization: `Bearer ${t}` } });
+      if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));
+      return res.blob();
+    },
     logout: () => req("POST", "/auth/logout"),
     me: () => req("GET", "/auth/me"),
     status: () => req("GET", "/status"),
@@ -100,6 +128,8 @@ export function agentApi(port, token, onUnauthorized) {
     misp: (eventId) => req("POST", "/sources/misp", { eventId }),
     organizations: () => req("GET", "/organizations"),
     membershipHistory: () => req("GET", "/organizations/history"),
+    openVotes: () => req("GET", "/membership/votes"),
+    voteOnMember: (account, support) => req("POST", `/membership/votes/${account}`, { support }),
     decide: (account, body) => req("PATCH", `/organizations/${account}`, body),
   };
 }

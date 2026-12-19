@@ -21,9 +21,7 @@ h2 { color: var(--navy); margin-top: 0; }
 h3 { color: var(--teal); font-size: 15px; }
 small, .sub { color: var(--grey); font-size: 12px; }
 .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12.5px; word-break: break-all; }
-.org-select { display: flex; flex-direction: column; font-size: 12px; color: var(--grey); gap: 4px; }
 select, input, textarea { font: inherit; padding: 7px 9px; border: 1px solid #d0d5dd; border-radius: 7px; background: #fff; }
-.org-select select { font-weight: 600; min-width: 200px; }
 
 .profile { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 14px; }
 .profile > div { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
@@ -60,11 +58,13 @@ td.actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .st-Validated { background: var(--teal-l); color: var(--teal); }
 .st-Rejected { background: #fde2e1; color: var(--red); }
 .st-Revoked { background: #eee; color: #555; }
+.st-Inconclusive { background: #fef3c7; color: #92400e; }
 
 .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; }
 .banner.err, .toast.err { background: #fde2e1; color: var(--red); }
 .toast { position: fixed; bottom: 20px; right: 20px; background: var(--navy); color: #fff; padding: 12px 18px; border-radius: 8px; max-width: 460px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
 .ok { color: var(--teal); font-weight: 600; }
+.toast.ok { color: #fff; }
 .ko { color: var(--red); }
 
 .modal-bg { position: fixed; inset: 0; background: rgba(20, 33, 61, .45); display: flex; align-items: flex-start; justify-content: center; padding: 50px 20px; overflow: auto; }
@@ -107,3 +107,8 @@ input.grow { flex: 1; min-width: 260px; }
 .user button { padding: 3px 10px; font-size: 12px; }
 .login { max-width: 380px; margin: 40px auto; display: flex; flex-direction: column; gap: 12px; }
 .login label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--grey); }
+.banner.info { background: #dbeafe; color: #1e40af; }
+.join-link { border-top: 1px solid var(--line); padding-top: 12px; margin: 4px 0 0; font-size: 13px; color: var(--grey); display: flex; flex-direction: column; gap: 8px; }
+.steps { padding-left: 18px; margin: 0; font-size: 13.5px; line-height: 1.6; }
+.checks { list-style: none; padding: 0; margin: 0; font-size: 13.5px; line-height: 1.8; }
+.checks .sub { font-weight: 400; }

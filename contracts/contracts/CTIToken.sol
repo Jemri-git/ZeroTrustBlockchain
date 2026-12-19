@@ -12,6 +12,10 @@ contract CTIToken is ERC20, AccessControl {
 
     event RewardMinted(address indexed to, uint256 amount, uint256 indexed intelId, string reason);
 
+    mapping(address => bool) public initialGranted;
+
+    error AlreadyGranted();
+
     constructor(address admin) ERC20("CTI Token", "CTI") {
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
     }
@@ -25,7 +29,10 @@ contract CTIToken is ERC20, AccessControl {
     }
 
     /// @notice Dotation initiale d'un membre par le coordinateur (démarrage du consortium).
+    ///         Une seule fois par membre.
     function grantInitialBalance(address to, uint256 amount) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (initialGranted[to]) revert AlreadyGranted();
+        initialGranted[to] = true;
         _mint(to, amount);
     }
 }

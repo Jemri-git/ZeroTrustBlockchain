@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -15,6 +16,8 @@ from . import crypto, membership
 from .chain import TLP_NAMES, Chain, ChainError
 from .config import Settings
 from .ipfs import IPFSClient
+from .nodes import REQUEST_TTL, NodeManager, NodeRegistry
+from .sources import MispError, push_to_misp
 from .stix_utils import IOC, build_bundle, bundle_to_bytes, iocs_from_bundle, report_title, sanitize, to_wazuh_cdb
 
 log = logging.getLogger("ctiagent")
@@ -31,11 +34,15 @@ class Agent:
         self.ipfs = ipfs or IPFSClient(settings.ipfs_url)
         self._pool: ThreadPoolExecutor | None = None
         self._enc_key = self._load_or_create_enc_key()
-        self._keys_file = settings.data_dir / "package_keys.json"
-        self._keys: dict[str, str] = (
-            json.loads(self._keys_file.read_text(encoding="utf-8")) if self._keys_file.exists() else {}
-        )
+        # Clés des paquets produits, rangées par déploiement : après un redéploiement des contrats,
+        # la numérotation des renseignements repart à 1 et ne doit pas reprendre d'anciennes clés.
+        registry = self.chain.c["registry"].address
+        self._keys_file = settings.data_dir / f"package_keys-{registry[2:10].lower()}.json"
+        self._keys: dict[str, str] = self._read_keys()
         self._last_block = -1
+        self.nodes = NodeManager(self)
+        self.registry = NodeRegistry(self)
+        self._ballots_to_close: dict[str, int] = {}  # votes d'adhésion ouverts : compte → échéance
 
     # ------------------------------------------------------------ clés locales
 
@@ -51,18 +58,38 @@ class Agent:
     def encryption_public_key(self) -> bytes:
         return crypto.public_key_bytes(self._enc_key)
 
+    def _read_keys(self) -> dict[str, str]:
+        return json.loads(self._keys_file.read_text(encoding="utf-8")) if self._keys_file.exists() else {}
+
     def _save_package_key(self, intel_id: int, key: bytes) -> None:
-        self._keys[str(intel_id)] = key.hex()
-        self._keys_file.write_text(json.dumps(self._keys, indent=2), encoding="utf-8")
+        # Un autre processus de la même organisation (script, test) a pu ajouter des clés :
+        # on repart du fichier pour ne pas les effacer, et on le remplace d'un seul coup.
+        self._keys = {**self._keys, **self._read_keys(), str(intel_id): key.hex()}
+        tmp = self._keys_file.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
+        tmp.write_text(json.dumps(self._keys, indent=2), encoding="utf-8")
+        tmp.replace(self._keys_file)
+
+    def _own_key(self, intel_id: int) -> str | None:
+        """Clé d'un paquet produit ici ; le fichier est relu si elle n'est pas encore connue."""
+        if str(intel_id) not in self._keys:
+            self._keys = {**self._keys, **self._read_keys()}
+        return self._keys.get(str(intel_id))
 
     # ------------------------------------------------------------ adhésion (organisation)
 
-    MEMBER_STATUS = ["None", "Pending", "Active", "Suspended", "Rejected"]
+    MEMBER_STATUS = ["None", "Pending", "Active", "Suspended", "Rejected", "Voting"]
 
     def participant(self, account: str | None = None) -> dict:
         p = self.chain.call("participants", "getParticipant", account or self.s.address)
         return {"orgId": "0x" + p[0].hex(), "dossierHash": "0x" + p[1].hex(), "encPubKey": "0x" + p[2].hex(),
                 "status": self.MEMBER_STATUS[p[3]], "requestedAt": p[4], "joinedAt": p[5]}
+
+    def ballot(self, account: str | None = None) -> dict:
+        """Vote en cours, ou dernier vote, concernant une organisation."""
+        b = self.chain.call("participants", "getBallot", account or self.s.address)
+        return {"kind": ["admission", "suspension"][b[0]], "open": b[1], "openedAt": b[2], "deadline": b[3],
+                "eligible": b[4], "required": b[5], "approvals": b[6], "rejections": b[7],
+                "roles": {"contributor": b[9], "reviewer": b[10], "consumer": b[11]}}
 
     def request_membership(self, contact: str = "", agent_url: str | None = None) -> tuple[dict, str]:
         """Étape 1 : prépare le dossier, l'inscrit (empreinte seule) sur la chaîne et le signe.
@@ -108,6 +135,7 @@ class Agent:
             "orgId": p["orgId"],
             "status": p["status"],
             "isCoordinator": self.is_coordinator,
+            "ballot": b if p["status"] in ("Voting", "Suspended") and (b := self.ballot())["open"] else None,
             "roles": roles,
             "reputation": score,
             "positive": pos,
@@ -153,6 +181,18 @@ class Agent:
         if not self.is_coordinator:
             raise PermissionError("réservé à l'agent du coordinateur")
 
+    def active_signer(self, purpose: str, at: int, signature: str, record: dict | None = None) -> str:
+        """Compte qui a signé une demande reçue d'un autre agent ; il doit être un membre actif."""
+        if not isinstance(at, int) or abs(time.time() - at) > REQUEST_TTL:
+            raise PermissionError("demande expirée")
+        try:
+            signer = membership.request_signer(purpose, at, signature, record)
+        except Exception:
+            raise PermissionError("signature illisible") from None
+        if self.participant(signer)["status"] != "Active":
+            raise PermissionError("réservé aux membres actifs du consortium")
+        return signer
+
     def receive_dossier(self, dossier: dict, signature: str) -> dict:
         """Étape 2 (début) : vérifie qu'un dossier correspond à une demande inscrite sur la chaîne."""
         self._require_coordinator()
@@ -192,6 +232,8 @@ class Agent:
         out = []
         for a in self.chain.call("participants", "members"):
             row = self._dossier_view(a, self.participant(a))
+            if row["status"] in ("Voting", "Suspended"):
+                row["ballot"] = b if (b := self.ballot(a))["open"] else None
             row["roles"] = {r: self.chain.call("participants", "hasRole", rid, a) for r, rid in role_ids.items()}
             out.append(row)
         return out
@@ -214,7 +256,9 @@ class Agent:
 
     def decide(self, account: str, action: str, justification: str = "", *, contributor: bool = True,
                reviewer: bool = True, consumer: bool = True, initial_balance: int = 50 * 10**18) -> dict:
-        """Étapes 3 et 6 (admission et activation), refus, suspension ou réactivation.
+        """Avis favorable (ouvre le vote des membres), refus, suspension ou réactivation.
+
+        Les membres fondateurs sont admis directement : au démarrage, il n'y a personne pour voter.
 
         La justification reste hors chaîne (journal du coordinateur) ; seule son empreinte
         est inscrite avec la décision. L'admission exige un dossier reçu et vérifié.
@@ -225,9 +269,11 @@ class Agent:
         if action == "approve":
             if not self._dossier_view(account, self.participant(account))["dossierVerified"]:
                 raise ValueError("dossier d'adhésion non reçu ou non vérifié : admission impossible")
-            receipt = self.chain.send(p.functions.approve(account, contributor, reviewer, consumer))
-            if initial_balance:
-                self.chain.send(self.chain.c["token"].functions.grantInitialBalance(account, initial_balance))
+            if self.founding_open:
+                receipt = self.chain.send(p.functions.approve(account, contributor, reviewer, consumer))
+                self._grant_initial_balance(account, initial_balance)
+            else:  # la dotation sera versée à l'admission, par process_events
+                receipt = self.chain.send(p.functions.openAdmissionVote(account, contributor, reviewer, consumer, jh))
         elif action == "reject":
             receipt = self.chain.send(p.functions.reject(account, jh))
         elif action == "suspend":
@@ -245,29 +291,125 @@ class Agent:
         self._names_cache = (0.0, {})
         return {**entry, "status": self.participant(account)["status"]}
 
+    @property
+    def founding_open(self) -> bool:
+        """Vrai tant que le coordinateur peut encore admettre des membres fondateurs sans vote."""
+        return self.chain.call("participants", "founders") < self.chain.call("participants", "founderLimit")
+
+    def _grant_initial_balance(self, account: str, amount: int = 50 * 10**18) -> None:
+        if amount and not self.chain.call("token", "initialGranted", account):
+            self.chain.send(self.chain.c["token"].functions.grantInitialBalance(account, amount))
+
+    # ------------------------------------------------------------ vote des membres
+
+    def ballots_for(self, at: int, signature: str) -> list[dict]:
+        """Coordinateur : nom et avis pour chaque vote ouvert, réservés aux membres actifs.
+
+        Le contact et le reste du dossier ne sont pas transmis.
+        """
+        self._require_coordinator()
+        self.active_signer("lecture des votes d'adhésion", at, signature)
+        last = {d["account"]: d["justification"] for d in self.dossiers.decisions()}
+        out = []
+        for a in self.chain.call("participants", "members"):
+            p = self.participant(a)
+            if p["status"] in ("Voting", "Suspended") and self.ballot(a)["open"]:
+                out.append({"account": a, "name": self._dossier_view(a, p)["name"], "justification": last.get(a, "")})
+        return out
+
+    def open_votes(self) -> list[dict]:
+        """Votes ouverts, lus sur la chaîne, avec le nom et l'avis fournis par le coordinateur."""
+        votes = []
+        for a in self.chain.call("participants", "members"):
+            p = self.participant(a)
+            if p["status"] not in ("Voting", "Suspended") or a == self.s.address:
+                continue
+            b = self.ballot(a)
+            if b["open"]:
+                mine = self.chain.call("participants", "ballotVoteOf", a, self.s.address)
+                votes.append({"account": a, "orgId": p["orgId"], **b, "myVote": [None, True, False][mine],
+                              "canVote": self.participant()["joinedAt"] < b["openedAt"],
+                              "name": None, "justification": None})
+        if votes:
+            at = int(time.time())
+            try:
+                r = httpx.post(f"{self.s.coordinator_url}/organizations/votes", timeout=10,
+                               json={"at": at, "signature": membership.sign_request("lecture des votes d'adhésion", self.s.private_key, at)})
+                known = {d["account"]: d for d in r.json()} if r.status_code == 200 else {}
+            except (httpx.HTTPError, ValueError):
+                known = {}  # coordinateur absent : le vote reste possible, avec l'identifiant opaque
+            for v in votes:
+                d = known.get(v["account"], {})
+                v.update(name=d.get("name"), justification=d.get("justification"))
+        return votes
+
+    def vote_on_member(self, account: str, support: bool) -> dict:
+        self.chain.send(self.chain.c["participants"].functions.voteOnMember(account, support))
+        return {"status": self.participant(account)["status"], **self.ballot(account)}
+
+    def _follow_ballots(self, start: int, latest: int) -> int:
+        """Clôt les votes arrivés à échéance et, chez le coordinateur, verse la dotation des admis.
+
+        Le coordinateur clôt en premier ; les autres agents prennent le relais au bout de 30 s,
+        pour qu'il ne puisse pas laisser un vote en suspens.
+        """
+        for e in self.chain.logs("participants", "MemberVoteOpened", start, latest):
+            self._ballots_to_close[e["args"]["account"]] = e["args"]["deadline"]
+        actions, grace = 0, 0 if self.is_coordinator else 30
+        now = self.chain.w3.eth.get_block(latest)["timestamp"] if self._ballots_to_close else 0
+        for account, deadline in list(self._ballots_to_close.items()):
+            if now <= deadline + grace:
+                continue
+            b = self.ballot(account)
+            if b["open"] and now > b["deadline"]:
+                try:
+                    self.chain.send(self.chain.c["participants"].functions.closeVote(account))
+                    actions += 1
+                except ChainError:
+                    pass  # un autre agent vient de le clore
+            if not b["open"] or now > b["deadline"]:
+                del self._ballots_to_close[account]
+        if self.is_coordinator:
+            for e in self.chain.logs("participants", "MemberApproved", start, latest):
+                if not self.chain.call("token", "initialGranted", e["args"]["account"]):
+                    self._grant_initial_balance(e["args"]["account"])
+                    actions += 1
+                self._names_cache = (0.0, {})
+        return actions
+
     def membership_history(self) -> list[dict]:
         """Journal public des décisions, lu sur la chaîne et complété par les justifications locales."""
         self._require_coordinator()
         latest = self.chain.w3.eth.block_number
-        names = self.names()
+        names = dict(self.names())
+        for a in self.chain.call("participants", "members"):  # candidates : nom connu du coordinateur seul
+            names.setdefault(a, self._dossier_view(a, self.participant(a))["name"])
         decisions = self.dossiers.decisions()
         notes = {d["justificationHash"]: d["justification"] for d in decisions}
         by_tx = {d["tx"].removeprefix("0x"): d["justification"] for d in decisions}
         labels = {"MembershipRequested": "demande d'adhésion", "MemberApproved": "admission",
-                  "MembershipRejected": "refus", "MemberSuspended": "suspension", "MemberReactivated": "réactivation"}
+                  "MembershipRejected": "refus", "MemberSuspended": "suspension", "MemberReactivated": "réactivation",
+                  "MemberVoteOpened": "ouverture du vote", "MemberVoteCast": "vote", "MemberVoteClosed": "résultat du vote"}
         out = []
         for ev, label in labels.items():
             for e in self.chain.logs("participants", ev, 0, latest):
                 a = e["args"]
-                jh = "0x" + a["justificationHash"].hex() if "justificationHash" in a else None
-                item = {"block": e["blockNumber"], "tx": e["transactionHash"].hex(), "event": label,
-                        "account": a["account"], "orgId": "0x" + a["orgId"].hex(),
+                jh = "0x" + a["justificationHash"].hex() if any(a.get("justificationHash", b"")) else None
+                if ev == "MemberVoteOpened":
+                    label = f"ouverture du vote ({'admission' if a['kind'] == 0 else 'suspension'}, {a['required']} voix requises sur {a['eligible']})"
+                elif ev == "MemberVoteCast":
+                    label = f"{names.get(a['voter']) or a['voter'][:10]} vote {'pour' if a['support'] else 'contre'}"
+                elif ev == "MemberVoteClosed":
+                    label = (f"{'admission' if a['kind'] == 0 else 'suspension'} {'approuvée' if a['passed'] else 'non approuvée'} "
+                             f"({a['approvals']} pour, {a['rejections']} contre)")
+                item = {"block": e["blockNumber"], "logIndex": e["logIndex"], "tx": e["transactionHash"].hex(), "event": label,
+                        "account": a["account"], "orgId": "0x" + a["orgId"].hex() if "orgId" in a else None,
                         "name": names.get(a["account"]), "justificationHash": jh,
                         "justification": notes.get(jh) if jh else by_tx.get(e["transactionHash"].hex().removeprefix("0x"))}
                 if ev == "MemberApproved":
                     item["roles"] = {"contributor": a["contributor"], "reviewer": a["reviewer"], "consumer": a["consumer"]}
                 out.append(item)
-        out.sort(key=lambda x: x["block"], reverse=True)
+        out.sort(key=lambda x: (x["block"], x["logIndex"]), reverse=True)
         return out
 
     # ------------------------------------------------------------ publication
@@ -283,6 +425,7 @@ class Agent:
         observed_at: datetime | None = None,
     ) -> dict:
         """Anonymise, chiffre, dépose sur IPFS et inscrit la preuve sur la chaîne."""
+        self.nodes.require()
         tlp = tlp.upper()
         if tlp not in TLP_NAMES:
             raise ValueError(f"TLP inconnu : {tlp}")
@@ -330,7 +473,7 @@ class Agent:
     # ------------------------------------------------------------ distribution des clés
 
     def _deliver_key(self, intel_id: int, recipient: str) -> bool:
-        key_hex = self._keys.get(str(intel_id))
+        key_hex = self._own_key(intel_id)
         if not key_hex:
             return False
         if self.chain.call("access", "keyEnvelope", intel_id, recipient):
@@ -364,20 +507,22 @@ class Agent:
                 actions += self._deliver_key(iid, e["args"]["consumer"])
         for e in self.chain.logs("registry", "IntelStatusChanged", start, latest):
             iid, status = e["args"]["intelId"], e["args"]["status"]
-            if status == 2 and str(iid) in self._keys:
+            if status == 2 and self._own_key(iid):
                 info = self.chain.intel(iid)
                 if info["tlp"] == "CLEAR" and info["producer"] == self.s.address \
                         and not self.chain.call("access", "clearKey", iid):
-                    self.chain.send(self.chain.c["access"].functions.publishClearKey(iid, bytes.fromhex(self._keys[str(iid)])))
+                    self.chain.send(self.chain.c["access"].functions.publishClearKey(iid, bytes.fromhex(self._own_key(iid))))
                     actions += 1
+        actions += self._follow_ballots(start, latest)
         self._last_block = latest
         return actions
 
     # ------------------------------------------------------------ lecture du contenu
 
     def package_key(self, intel_id: int) -> bytes:
-        if str(intel_id) in self._keys:
-            return bytes.fromhex(self._keys[str(intel_id)])
+        own = self._own_key(intel_id)
+        if own:
+            return bytes.fromhex(own)
         clear = self.chain.call("access", "clearKey", intel_id)
         if clear:
             return bytes(clear)
@@ -391,6 +536,12 @@ class Agent:
         info = self.chain.intel(intel_id)
         package = self.ipfs.cat(info["cid"])
         crypto.verify_package(package, bytes.fromhex(info["cipherHash"][2:]))
+        # Paquet vérifié : notre nœud IPFS en garde une copie, qui reste disponible pour le
+        # consortium même si le nœud du producteur s'arrête. Un échec n'empêche pas la lecture.
+        try:
+            self.ipfs.pin(info["cid"])
+        except Exception:  # noqa: BLE001
+            pass
         bundle = json.loads(crypto.decrypt_package(package, self.package_key(intel_id)))
         return {
             "intel": info,
@@ -413,6 +564,7 @@ class Agent:
     # ------------------------------------------------------------ consultation
 
     def request_access(self, intel_id: int) -> dict:
+        self.nodes.require()
         info = self.chain.intel(intel_id)
         fee = 0
         if info["tlp"] == "AMBER":
@@ -442,13 +594,21 @@ class Agent:
 
     def import_to_misp(self, intel_id: int) -> dict:
         if not (self.s.misp_url and self.s.misp_key):
-            raise RuntimeError("MISP non configuré (CTI_MISP_URL / CTI_MISP_KEY)")
-        from .sources import push_to_misp
+            raise MispError("cette organisation n'a pas d'instance MISP configurée")
 
         content = self.fetch(intel_id)
-        event_id = push_to_misp(self.s.misp_url, self.s.misp_key, content["title"],
-                                [IOC(**i) for i in content["iocs"]], f"cti-chain:intel={intel_id}")
-        return {"mispEventId": event_id}
+        info = content["intel"]
+        registry = self.chain.c["registry"].address
+        producer = next((o["name"] for o in content["bundle"]["objects"] if o["type"] == "identity"), info["producer"])
+        event_id, created = push_to_misp(
+            self.s.misp_url, self.s.misp_key, content["title"], [IOC(**i) for i in content["iocs"]],
+            # Le registre fait partie de l'identité : la numérotation repart à 1 après un redéploiement
+            event_uuid=str(uuid.uuid5(uuid.NAMESPACE_URL, f"cti-chain:{registry}:{intel_id}")),
+            tlp=info["tlp"],
+            origin=f"Origine : CTI-Chain #{intel_id}, producteur {producer}, registre {registry}, "
+                   f"empreinte du paquet {info['cipherHash']}",
+        )
+        return {"mispEventId": event_id, "created": created}
 
     # ------------------------------------------------------------ catalogue
 

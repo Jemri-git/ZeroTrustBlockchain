@@ -17,6 +17,8 @@ import {CTIToken} from "./CTIToken.sol";
 contract ValidationManager is AccessControl {
     uint16 public constant BPS = 10_000;
     uint8 public constant MAX_REVIEWERS = 7;
+    /// @notice Un renseignement n'est jamais validé avec moins de deux votes favorables.
+    uint8 public constant MIN_APPROVALS = 2;
 
     ParticipantRegistry public immutable participants;
     CTIRegistry public immutable registry;
@@ -25,8 +27,9 @@ contract ValidationManager is AccessControl {
 
     // Paramètres réglables par le coordinateur
     uint8 public reviewersPerIntel = 3;
-    // Quorum exprimé en fraction exacte : 2/3 des votes exprimés. (Une valeur en points de
-    // base comme 6 667 rejetterait à tort un vote 2 pour / 1 contre.)
+    // Quorum métier : 2/3 des relecteurs DÉSIGNÉS (et non des votes exprimés), soit 2 votes
+    // favorables sur 3, avec un minimum absolu de MIN_APPROVALS. Fraction exacte : une valeur
+    // en points de base comme 6 667 rejetterait à tort un vote 2 pour / 1 contre.
     uint8 public quorumNum = 2;
     uint8 public quorumDen = 3;
     uint64 public reviewWindow = 1 days;
@@ -61,8 +64,14 @@ contract ValidationManager is AccessControl {
 
     event ReviewOpened(uint256 indexed intelId, address indexed producer, address[] reviewers, uint64 deadline);
     event VoteCast(uint256 indexed intelId, address indexed reviewer, bool approve, bool novel);
+    /// @param outcome Validated, Rejected ou Inconclusive (participation insuffisante)
     event ReviewFinalized(
-        uint256 indexed intelId, bool approved, uint8 approvals, uint8 rejections, uint8 novelVotes, uint256 reward
+        uint256 indexed intelId,
+        CTIRegistry.Status outcome,
+        uint8 approvals,
+        uint8 rejections,
+        uint8 novelVotes,
+        uint256 reward
     );
     event ParametersUpdated();
 
@@ -101,7 +110,7 @@ contract ValidationManager is AccessControl {
         uint16 wUniqueness
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (
-            reviewersPerIntel_ == 0 || reviewersPerIntel_ > MAX_REVIEWERS || quorumNum_ == 0 || quorumDen_ == 0 || quorumNum_ > quorumDen_
+            reviewersPerIntel_ < MIN_APPROVALS || reviewersPerIntel_ > MAX_REVIEWERS || quorumNum_ == 0 || quorumDen_ == 0 || quorumNum_ > quorumDen_
                 || reviewWindow_ == 0 || uint256(wQuality) + wFreshness + wUniqueness != BPS
         ) revert InvalidParameters();
         reviewersPerIntel = reviewersPerIntel_;
@@ -123,7 +132,8 @@ contract ValidationManager is AccessControl {
         if (msg.sender != address(registry)) revert OnlyRegistry();
 
         address[] memory candidates = participants.activeReviewers(producer);
-        if (candidates.length == 0) revert NoReviewers();
+        // Il faut au moins MIN_APPROVALS relecteurs pour qu'une validation soit possible.
+        if (candidates.length < MIN_APPROVALS) revert NoReviewers();
 
         uint256 seed = uint256(keccak256(abi.encode(blockhash(block.number - 1), block.prevrandao, intelId, producer)));
         address[] memory chosen = _drawReviewers(candidates, seed);
@@ -195,30 +205,45 @@ contract ValidationManager is AccessControl {
         _finalize(intelId, r);
     }
 
+    /// @notice Nombre de votes favorables exigé pour `designated` relecteurs désignés :
+    ///         ⌈designated × quorumNum / quorumDen⌉, et au moins MIN_APPROVALS (2 sur 3 par défaut).
+    function requiredApprovals(uint256 designated) public view returns (uint256 required) {
+        required = (designated * quorumNum + quorumDen - 1) / quorumDen;
+        if (required < MIN_APPROVALS) required = MIN_APPROVALS;
+    }
+
+    /// @dev Trois issues :
+    ///      - Validated : au moins requiredApprovals votes favorables ;
+    ///      - Rejected  : assez de votes défavorables pour que le quorum soit hors d'atteinte,
+    ///                    même si tous les relecteurs avaient voté pour ;
+    ///      - Inconclusive : ni l'un ni l'autre à l'échéance (participation insuffisante).
+    ///        Le producteur n'est ni récompensé ni pénalisé ; seuls les absents perdent de la réputation.
     function _finalize(uint256 intelId, Review storage r) private {
         r.finalized = true;
+        uint256 designated = r.reviewers.length;
+        uint256 required = requiredApprovals(designated);
         uint256 votes = uint256(r.approvals) + r.rejections;
 
-        if (votes == 0) {
-            // Personne n'a relu : rejet sans pénaliser le producteur.
-            registry.setReviewOutcome(intelId, false);
-            for (uint256 i; i < r.reviewers.length; ++i) {
-                reputation.recordOutcome(r.reviewers[i], false, "review-missed");
-            }
-            emit ReviewFinalized(intelId, false, 0, 0, 0, 0);
-            return;
+        CTIRegistry.Status outcome;
+        if (r.approvals >= required) outcome = CTIRegistry.Status.Validated;
+        else if (r.rejections > designated - required) outcome = CTIRegistry.Status.Rejected;
+        else outcome = CTIRegistry.Status.Inconclusive;
+
+        bool approved = outcome == CTIRegistry.Status.Validated;
+        bool conclusive = outcome != CTIRegistry.Status.Inconclusive;
+        r.approved = approved;
+        registry.setReviewOutcome(intelId, outcome);
+        if (conclusive) {
+            reputation.recordOutcome(r.producer, approved, approved ? "intel-validated" : "intel-rejected");
         }
 
-        bool approved = uint256(r.approvals) * quorumDen >= votes * quorumNum;
-        r.approved = approved;
-        registry.setReviewOutcome(intelId, approved);
-        reputation.recordOutcome(r.producer, approved, approved ? "intel-validated" : "intel-rejected");
-
-        for (uint256 i; i < r.reviewers.length; ++i) {
+        for (uint256 i; i < designated; ++i) {
             address rev = r.reviewers[i];
             Vote v = voteOf[intelId][rev];
             if (v == Vote.None) {
                 reputation.recordOutcome(rev, false, "review-missed");
+            } else if (!conclusive) {
+                continue; // pas de décision : ni aligné ni dissident
             } else if ((v == Vote.Approve) == approved) {
                 reputation.recordOutcome(rev, true, "review-aligned");
                 if (reviewerReward > 0) token.mintReward(rev, reviewerReward, intelId, "review");
@@ -232,7 +257,7 @@ contract ValidationManager is AccessControl {
             r.reward = reward;
             if (reward > 0) token.mintReward(r.producer, reward, intelId, "contribution");
         }
-        emit ReviewFinalized(intelId, approved, r.approvals, r.rejections, r.novelVotes, r.reward);
+        emit ReviewFinalized(intelId, outcome, r.approvals, r.rejections, r.novelVotes, r.reward);
     }
 
     /// @notice récompense = base × (wQ·qualité + wF·fraîcheur + wU·unicité), chaque facteur en points de base.

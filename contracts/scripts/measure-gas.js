@@ -48,6 +48,16 @@ async function main() {
   results.operations["ParticipantRegistry.requestMembership"] = joins[0].request;
   results.operations["ParticipantRegistry.approve"] = joins[0].approve;
 
+  // --- vote des 5 membres sur une candidate (4 voix nécessaires : la dernière l'admet)
+  const candidate = signers[7];
+  await (await ctx.participants.connect(candidate).requestMembership(...orgRequest("gas-candidate"))).wait();
+  results.operations["ParticipantRegistry.openAdmissionVote (5 membres)"] =
+    await gasOf(ctx.participants.openAdmissionVote(candidate.address, true, false, true, ethers.id("avis")));
+  const memberVotes = [];
+  for (const o of orgs.slice(0, 4)) memberVotes.push(await gasOf(ctx.participants.connect(o).voteOnMember(candidate.address, true)));
+  results.operations["ParticipantRegistry.voteOnMember"] = memberVotes[1];
+  results.operations["ParticipantRegistry.voteOnMember (dernier vote + admission)"] = memberVotes[3];
+
   // --- publication AMBER, relecture, accès
   const byAddr = Object.fromEntries(orgs.map((s) => [s.address, s]));
   const { id, gas } = await submit(ctx, orgs[0], 1, TLP.AMBER);

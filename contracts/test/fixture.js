@@ -1,7 +1,7 @@
 const { ethers } = require("hardhat");
 
 const TLP = { CLEAR: 0, GREEN: 1, AMBER: 2, RED: 3 };
-const STATUS = { None: 0, PendingReview: 1, Validated: 2, Rejected: 3, Revoked: 4 };
+const STATUS = { None: 0, PendingReview: 1, Validated: 2, Rejected: 3, Revoked: 4, Inconclusive: 5 };
 const DAY = 24 * 60 * 60;
 
 // Fausse clé publique secp256k1 non compressée (65 octets, préfixe 0x04)
@@ -14,10 +14,12 @@ const orgRequest = (seed) => [
   fakeKey(seed),
 ];
 
-async function deployAll() {
+// Par défaut, toutes les organisations de test sont des fondatrices : les tests du vote
+// d'adhésion passent une limite plus basse.
+async function deployAll({ founders = 100, votePeriod = 7 * DAY } = {}) {
   const [admin, bank, hospital, telecom, cert, mallory, outsider] = await ethers.getSigners();
 
-  const participants = await ethers.deployContract("ParticipantRegistry", [admin.address]);
+  const participants = await ethers.deployContract("ParticipantRegistry", [admin.address, founders, votePeriod]);
   const reputation = await ethers.deployContract("ReputationManager", [admin.address]);
   const token = await ethers.deployContract("CTIToken", [admin.address]);
   const registry = await ethers.deployContract("CTIRegistry", [admin.address, await participants.getAddress()]);
@@ -48,8 +50,8 @@ async function deployAll() {
 
 /// Déploiement + adhésion de 5 organisations (dont un acteur malveillant), toutes
 /// contributrices, relectrices et consommatrices.
-async function deployWithMembers() {
-  const ctx = await deployAll();
+async function deployWithMembers(options) {
+  const ctx = await deployAll(options);
   const orgs = { bank: "Banque", hospital: "Hôpital", telecom: "Télécom", cert: "CERT", mallory: "Mallory Corp" };
   for (const [key, name] of Object.entries(orgs)) {
     await ctx.participants.connect(ctx[key]).requestMembership(...orgRequest(key));

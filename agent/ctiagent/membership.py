@@ -59,6 +59,20 @@ def signer_of(dossier: dict, signature: str) -> str:
     return Account.recover_message(msg, signature=signature)
 
 
+def _request_message(purpose: str, at: int, record: dict | None):
+    body = json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) if record else ""
+    return encode_defunct(text=f"CTI-Chain : {purpose} {at} {body}")
+
+
+def sign_request(purpose: str, private_key: str, at: int, record: dict | None = None) -> str:
+    """Demande signée entre agents ; l'objet (purpose) empêche de la réutiliser pour autre chose."""
+    return "0x" + Account.sign_message(_request_message(purpose, at, record), private_key).signature.hex().removeprefix("0x")
+
+
+def request_signer(purpose: str, at: int, signature: str, record: dict | None = None) -> str:
+    return Account.recover_message(_request_message(purpose, at, record), signature=signature)
+
+
 class DossierStore:
     """Dossiers reçus et journal des décisions, chez le coordinateur uniquement."""
 

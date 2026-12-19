@@ -163,3 +163,271 @@ def test_users_sessions_and_profiles(tmp_path):
         store.login("alice", "mauvais")
     with pytest.raises(LoginLocked):
         store.login("alice", "mot-de-passe-long")
+
+
+# ------------------------------------------------------------------ MISP (sans réseau)
+
+def _misp_event(distribution=1):
+    from pymisp import MISPEvent
+
+    ev = MISPEvent()
+    ev.info = "Campagne"
+    ev.distribution = distribution
+    return ev
+
+
+def test_misp_event_keeps_only_shareable_attributes_and_strictest_tlp():
+    from ctiagent.sources import parse_misp_event
+
+    ev = _misp_event()
+    ev.add_tag("tlp:green")
+    ev.add_attribute("domain", "phish.example-bad.com", to_ids=True, distribution=5).add_tag("tlp:amber")
+    ev.add_attribute("ip-dst", "198.51.100.7", to_ids=True, distribution=0).add_tag("tlp:red")  # interne
+    ev.add_attribute("url", "http://contexte.example.com", to_ids=False)  # contexte, pas un IoC
+    title, iocs, tlp = parse_misp_event(ev)
+    assert title == "Campagne" and [i.value for i in iocs] == ["phish.example-bad.com"]
+    assert tlp == "AMBER"  # le RED de l'attribut écarté ne compte pas
+
+
+def test_misp_event_restricted_to_own_organisation_is_refused():
+    from ctiagent.sources import MispError, parse_misp_event
+
+    ev = _misp_event(distribution=0)
+    ev.add_attribute("domain", "phish.example-bad.com", to_ids=True, distribution=5)
+    with pytest.raises(MispError, match="limitée à votre organisation"):
+        parse_misp_event(ev)
+    with pytest.raises(MispError, match="aucun indicateur"):
+        parse_misp_event(_misp_event())
+
+
+def test_package_keys_are_shared_between_processes(tmp_path):
+    """Deux processus de la même organisation : aucune clé perdue, et chacun voit celles de l'autre."""
+    from ctiagent.service import Agent
+
+    def agent():
+        a = Agent.__new__(Agent)  # sans réseau : seul le stockage des clés est testé
+        a._keys_file = tmp_path / "package_keys.json"
+        a._keys = a._read_keys()
+        return a
+
+    first, second = agent(), agent()
+    first._save_package_key(1, b"\x01" * 32)
+    second._save_package_key(2, b"\x02" * 32)  # ne doit pas effacer la clé 1
+    assert first._own_key(2) == "02" * 32       # relue sans redémarrer
+    assert agent()._keys == {"1": "01" * 32, "2": "02" * 32}
+    assert first._own_key(3) is None
+
+
+def test_join_form_is_checked_before_anything_is_created(tmp_path, monkeypatch):
+    """Nom déjà pris, champs invalides ou coordinateur absent : aucun compte n'est créé."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from ctiagent import joining
+
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([
+        {"role": r, "name": n, "address": "0x" + "0" * 40, "privateKey": "0x" + "1" * 64}
+        for r, n in (("admin", "Coordinateur"), ("hospital", "Hôpital"))]), encoding="utf-8")
+    (tmp_path / "consortium.key").write_text("00" * 32)
+    monkeypatch.setenv("CTI_ACCOUNTS", str(accounts))
+    monkeypatch.setenv("CTI_CONSORTIUM_KEY_FILE", str(tmp_path / "consortium.key"))
+    monkeypatch.setenv("CTI_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CTI_COORDINATOR_URL", "http://127.0.0.1:9")  # personne n'y répond
+    monkeypatch.setattr(joining, "Users", lambda *a: pytest.fail("aucun compte ne doit être créé"))
+    client = TestClient(joining.create_welcome_app(spawn=lambda role: pytest.fail("aucun agent à lancer")))
+    ok = {"name": "Assurance Atlas", "contact": "soc@atlas.example", "login": "atlas.resp", "password": "x" * 12}
+
+    assert client.post("/join", json=ok | {"name": "HOPITAL"}).status_code == 409
+    assert client.post("/join", json=ok | {"name": "../x"}).status_code in (400, 503)
+    assert client.post("/join", json=ok | {"contact": "pas un email"}).status_code == 422
+    assert client.post("/join", json=ok | {"password": "court"}).status_code == 422
+    assert client.post("/join", json=ok).status_code == 503
+    assert joining.joined_roles() == []
+
+
+def test_failed_join_leaves_the_name_available(tmp_path, monkeypatch):
+    """Le dossier n'est pas arrivé : compte utilisateur retiré, clés conservées, nouvel essai possible."""
+    from ctiagent import joining
+
+    monkeypatch.setenv("CTI_DATA_DIR", str(tmp_path))
+    folder = tmp_path / "atlas"
+    folder.mkdir()
+    for name in ("account.json", "dossier.json", "encryption_key.pem"):
+        (folder / name).write_text(name)
+    assert joining.joined_roles() == ["atlas"]
+    joining._set_aside("atlas")
+    assert joining.joined_roles() == []
+    assert sorted(p.read_text() for p in folder.iterdir()) == ["account.json", "dossier.json", "encryption_key.pem"]
+
+
+def test_votes_are_readable_by_active_members_only():
+    """Le coordinateur ne donne le nom des candidates qu'à un membre actif, sur demande signée et récente."""
+    import time
+
+    from eth_account import Account
+
+    from ctiagent import membership
+    from ctiagent.service import Agent
+
+    member, stranger = Account.create(), Account.create()
+    class OfflineCoordinator(Agent):  # sans réseau
+        dossiers = type("D", (), {"decisions": staticmethod(lambda: [])})()
+
+    coord = OfflineCoordinator.__new__(OfflineCoordinator)
+    coord._is_coord = True
+    coord.participant = lambda a=None: {"status": "Active" if a == member.address else "Pending"}
+    coord.chain = type("C", (), {"call": staticmethod(lambda *a: [])})()
+    now = int(time.time())
+
+    def sign(key, at):
+        return membership.sign_request("lecture des votes d'adhésion", key, at)
+
+    assert coord.ballots_for(now, sign(member.key, now)) == []
+    for at, signature in [(now, sign(stranger.key, now)),
+                          (now - 600, sign(member.key, now - 600)),
+                          (now, sign(member.key, now - 1)), (now, "0x00")]:
+        with pytest.raises(PermissionError):
+            coord.ballots_for(at, signature)
+
+
+# ------------------------------------------------------------------ nœuds des organisations
+
+def _node_agent(tmp_path, account, members, role="atlas"):
+    """Agent sans réseau : seuls le registre des nœuds et l'hébergement sont testés."""
+    from types import SimpleNamespace
+
+    from ctiagent.nodes import NodeManager, NodeRegistry
+    from ctiagent.service import Agent
+
+    data = tmp_path / role
+    data.mkdir()
+    a = Agent.__new__(Agent)
+    a.s = SimpleNamespace(role=role, name=role, address=account.address, private_key=account.key, data_dir=data,
+                          rpc_url="http://127.0.0.1:1", ipfs_url="http://127.0.0.1:2", port=8108)
+    a._is_coord = role == "admin"
+    a.participant = lambda acc=None: {"status": "Active" if acc in members else "Pending"}
+    a.names = lambda: {m: "Membre" for m in members}
+    a.nodes, a.registry = NodeManager(a), NodeRegistry(a)
+    return a
+
+
+def _signed(account, purpose, at=None, **fields):
+    import time
+
+    from ctiagent import membership
+
+    record = {"account": account.address, "at": at or int(time.time()), **fields}
+    return record, membership.sign_request(purpose, account.key, record["at"], record)
+
+
+def test_a_node_belongs_to_one_organisation_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from eth_account import Account
+
+    from ctiagent import nodes
+
+    admin, atlas, other, stranger = (Account.create() for _ in range(4))
+    monkeypatch.setattr(nodes, "_founder_besu_ids", lambda: {"bank": "aa"})
+    monkeypatch.setattr(nodes, "_founder_ipfs", lambda: {"bank": {"ID": "peerBank"}})
+    monkeypatch.setattr(nodes, "load_accounts", lambda: [{"role": "bank", "address": "0xBank"}])
+    coord = _node_agent(tmp_path, admin, {atlas.address, other.address}, role="admin")
+    coord.ipfs = SimpleNamespace(verify=lambda peer, text, proof: proof == f"{peer}:{text}")
+
+    def associate(who, besu, peer, proof=None, **kw):
+        proof = proof or f"{peer}:{nodes.proof_text(who.address, besu)}"
+        return coord.registry.associate(*_signed(who, "association de nœuds", mode="own", besuId=besu, peerId=peer,
+                                                 ipfsProof=proof, **kw))
+
+    associate(atlas, "bb", "peerAtlas")
+    associate(atlas, "bb", "peerAtlas")                        # répéter sa propre association est permis
+    for besu, peer in [("bb", "peerX"), ("cc", "peerAtlas"), ("aa", "peerX"), ("cc", "peerBank")]:
+        with pytest.raises(ValueError, match="déjà associé"):
+            associate(other, besu, peer)
+    with pytest.raises(PermissionError, match="pas prouvé"):   # le nœud IPFS n'a pas signé pour cette organisation
+        associate(other, "cc", "peerX", proof="fausse preuve")
+    with pytest.raises(PermissionError, match="membres actifs"):
+        associate(stranger, "cc", "peerX")
+    with pytest.raises(PermissionError, match="expirée"):
+        associate(other, "cc", "peerX", at=1)
+    record, signature = _signed(other, "association de nœuds", mode="own", besuId="cc", peerId="peerX")
+    with pytest.raises(PermissionError):                       # demande modifiée après signature
+        coord.registry.associate({**record, "account": atlas.address}, signature)
+    # En passant à un hébergement, l'organisation libère ses nœuds
+    coord.registry.associate(*_signed(atlas, "association de nœuds", mode="hosted"))
+    associate(other, "bb", "peerAtlas")
+
+
+def test_hosting_needs_the_host_agreement(tmp_path):
+    from eth_account import Account
+
+    from ctiagent.nodes import NodeRequired
+
+    host_key, guest, stranger = (Account.create() for _ in range(3))
+    host = _node_agent(tmp_path, host_key, {guest.address}, role="bank")
+    ask = lambda who, **kw: host.nodes.receive_request(  # noqa: E731
+        *_signed(who, "demande d'hébergement", **{"host": host_key.address, **kw}))
+    follow = lambda who: host.nodes.request_status(  # noqa: E731
+        *_signed(who, "suivi d'hébergement", host=host_key.address))
+
+    assert follow(guest) == {"status": "unknown"}
+    assert ask(guest) == {"status": "pending"}
+    assert follow(guest) == {"status": "pending"}              # aucune adresse avant l'accord
+    with pytest.raises(PermissionError):
+        ask(stranger)
+    with pytest.raises(PermissionError, match="mal adressée"):
+        ask(guest, host=stranger.address)
+    host.nodes.answer(guest.address, False)
+    assert follow(guest) == {"status": "refused"}
+    ask(guest)                                                 # une nouvelle demande reste possible
+    host.nodes.answer(guest.address, True)
+    assert follow(guest) == {"status": "accepted", "rpcUrl": host.s.rpc_url, "ipfsUrl": host.s.ipfs_url}
+    with pytest.raises(ValueError):
+        host.nodes.answer(guest.address, False)                # décision déjà prise
+
+    # Sans nœud associé : pas de publication, et pas d'hébergement d'une autre organisation
+    newcomer = _node_agent(tmp_path, guest, {stranger.address})
+    with pytest.raises(NodeRequired):
+        newcomer.publish([IOC("ipv4", "185.220.101.4")], title="x")
+    with pytest.raises(ValueError, match="pas ses propres nœuds"):
+        newcomer.nodes.receive_request(*_signed(stranger, "demande d'hébergement", host=guest.address))
+
+
+def test_connection_kit_is_complete_and_for_members_only(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from types import SimpleNamespace
+
+    from eth_account import Account
+
+    from ctiagent import membership, nodes
+
+    admin, atlas, stranger = (Account.create() for _ in range(3))
+    net = tmp_path / "network"
+    (net / "ipfs").mkdir(parents=True)
+    (net / "genesis.json").write_text("{}")
+    (net / "ipfs" / "swarm.key").write_text("cle-de-test")
+    monkeypatch.setattr(nodes, "ROOT", tmp_path)
+    monkeypatch.setattr(nodes, "_founder_besu_ids", lambda: {"bank": "aa", "cert": "bb"})
+    monkeypatch.setattr(nodes, "_founder_ipfs", lambda: {"bank": {"ID": "peerBank", "Addrs": ["/ip4/1.2.3.4/tcp/4001"]}})
+    coord = _node_agent(tmp_path, admin, {atlas.address}, role="admin")
+    coord.chain = SimpleNamespace(c={"registry": SimpleNamespace(address="0xRegistre")})
+
+    def call(self, path, purpose, key=atlas.key):
+        import time
+        at = int(time.time())
+        return SimpleNamespace(json=lambda: coord.registry.kit(at, membership.sign_request(purpose, key, at)))
+
+    monkeypatch.setattr(nodes.NodeManager, "_coordinator", call)
+    member = _node_agent(tmp_path, atlas, set())
+    z = zipfile.ZipFile(io.BytesIO(member.nodes.kit()))
+    files = {n.split("/")[1]: z.read(n).decode() for n in z.namelist()}
+    assert set(files) == {"docker-compose.yml", "genesis.json", "swarm.key", "ipfs-init.sh", "LISEZMOI.md"}
+    assert files["swarm.key"] == "cle-de-test" and "peerBank" in files["ipfs-init.sh"]
+    assert "enode://aa@172.28.0.11:30303,enode://bb@172.28.0.14:30303" in files["docker-compose.yml"]
+    assert "127.0.0.1:8608:8545" in files["docker-compose.yml"] and "{" not in files["LISEZMOI.md"]
+    assert all("\r" not in t for t in files.values())
+    with pytest.raises(PermissionError):
+        call(None, "", "kit de connexion", key=stranger.key).json()

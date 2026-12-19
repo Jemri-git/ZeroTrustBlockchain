@@ -141,7 +141,7 @@ describe("CTIRegistry", () => {
   it("n'accepte la décision de relecture que du gestionnaire de validation", async () => {
     const ctx = await loadFixture(deployWithMembers);
     const { id } = await submit(ctx, ctx.bank);
-    await expect(ctx.registry.connect(ctx.bank).setReviewOutcome(id, true))
+    await expect(ctx.registry.connect(ctx.bank).setReviewOutcome(id, STATUS.Validated))
       .to.be.revertedWithCustomError(ctx.registry, "AccessControlUnauthorizedAccount");
   });
 });
@@ -227,20 +227,94 @@ describe("ValidationManager", () => {
     expect(await ctx.reputation.reputationOf(r3.address)).to.equal(4000);
   });
 
-  it("rejette sans pénaliser le producteur si personne n'a relu", async () => {
+  it("déclare non concluante une relecture sans aucun vote, sans pénaliser le producteur", async () => {
     const ctx = await loadFixture(deployWithMembers);
     const { id } = await submit(ctx, ctx.bank);
     await time.increase(DAY + 1);
-    await ctx.validation.finalize(id);
-    expect(await ctx.registry.statusOf(id)).to.equal(STATUS.Rejected);
+    await expect(ctx.validation.finalize(id))
+      .to.emit(ctx.validation, "ReviewFinalized").withArgs(id, STATUS.Inconclusive, 0, 0, 0, 0);
+    expect(await ctx.registry.statusOf(id)).to.equal(STATUS.Inconclusive);
     expect(await ctx.reputation.reputationOf(ctx.bank.address)).to.equal(5000);
   });
 
-  it("refuse une soumission s'il n'existe aucun relecteur", async () => {
+  describe("quorum métier : 2 votes favorables sur 3 relecteurs désignés", () => {
+    it("exige 2 votes favorables pour 3 relecteurs", async () => {
+      const ctx = await loadFixture(deployWithMembers);
+      expect(await ctx.validation.requiredApprovals(3)).to.equal(2);
+      expect(await ctx.validation.requiredApprovals(2)).to.equal(2);
+      expect(await ctx.validation.requiredApprovals(7)).to.equal(5);
+    });
+
+    it("un seul vote favorable ne valide jamais : relecture non concluante", async () => {
+      const ctx = await loadFixture(deployWithMembers);
+      const { id } = await submit(ctx, ctx.bank);
+      const [r1, r2, r3] = await reviewersOf(ctx, id);
+      await ctx.validation.connect(r1).vote(id, true, true);
+      await time.increase(DAY + 1);
+      await ctx.validation.finalize(id);
+
+      expect(await ctx.registry.statusOf(id)).to.equal(STATUS.Inconclusive);
+      expect((await ctx.validation.getReview(id)).approved).to.equal(false);
+      // producteur ni récompensé ni pénalisé ; le votant n'est ni aligné ni dissident
+      expect(await ctx.token.balanceOf(ctx.bank.address)).to.equal(0);
+      expect(await ctx.reputation.reputationOf(ctx.bank.address)).to.equal(5000);
+      expect(await ctx.reputation.reputationOf(r1.address)).to.equal(5000);
+      expect(await ctx.token.balanceOf(r1.address)).to.equal(0);
+      // les absents sont pénalisés
+      expect(await ctx.reputation.reputationOf(r2.address)).to.equal(4000);
+      expect(await ctx.reputation.reputationOf(r3.address)).to.equal(4000);
+    });
+
+    it("1 pour et 1 contre à l'échéance : non concluant", async () => {
+      const ctx = await loadFixture(deployWithMembers);
+      const { id } = await submit(ctx, ctx.bank);
+      const [r1, r2] = await reviewersOf(ctx, id);
+      await ctx.validation.connect(r1).vote(id, true, false);
+      await ctx.validation.connect(r2).vote(id, false, false);
+      await time.increase(DAY + 1);
+      await ctx.validation.finalize(id);
+      expect(await ctx.registry.statusOf(id)).to.equal(STATUS.Inconclusive);
+    });
+
+    it("2 contre et un absent à l'échéance : rejeté", async () => {
+      const ctx = await loadFixture(deployWithMembers);
+      const { id } = await submit(ctx, ctx.mallory);
+      const [r1, r2, r3] = await reviewersOf(ctx, id);
+      await ctx.validation.connect(r1).vote(id, false, false);
+      await ctx.validation.connect(r2).vote(id, false, false);
+      await time.increase(DAY + 1);
+      await ctx.validation.finalize(id);
+      expect(await ctx.registry.statusOf(id)).to.equal(STATUS.Rejected);
+      expect(await ctx.reputation.reputationOf(ctx.mallory.address)).to.equal(4000);
+      expect(await ctx.reputation.reputationOf(r3.address)).to.equal(4000);
+    });
+
+    it("un renseignement non concluant n'est pas accessible et peut être republié", async () => {
+      const ctx = await loadFixture(deployWithMembers);
+      const { id, dedupKey } = await submit(ctx, ctx.bank);
+      await time.increase(DAY + 1);
+      await ctx.validation.finalize(id);
+      await expect(ctx.access.connect(ctx.hospital).requestAccess(id))
+        .to.be.revertedWithCustomError(ctx.access, "NotAvailable");
+      await expect(submit(ctx, ctx.hospital, { dedup: dedupKey })).to.not.be.reverted;
+    });
+
+    it("refuse de paramétrer moins de 2 relecteurs par renseignement", async () => {
+      const ctx = await loadFixture(deployWithMembers);
+      await expect(ctx.validation.setParameters(1, 2, 3, DAY, CTI(100), CTI(10), 5000, 2500, 2500))
+        .to.be.revertedWithCustomError(ctx.validation, "InvalidParameters");
+    });
+  });
+
+  it("refuse une soumission s'il y a moins de 2 relecteurs possibles", async () => {
     const ctx = await loadFixture(deployAll);
     await ctx.participants.connect(ctx.bank).requestMembership(...orgRequest("b"));
     await ctx.participants.approve(ctx.bank.address, true, false, true);
     ctx.members = [ctx.bank];
+    await expect(submit(ctx, ctx.bank)).to.be.revertedWithCustomError(ctx.validation, "NoReviewers");
+    // un seul relecteur possible : une validation à 2 votes serait impossible
+    await ctx.participants.connect(ctx.hospital).requestMembership(...orgRequest("h"));
+    await ctx.participants.approve(ctx.hospital.address, false, true, false);
     await expect(submit(ctx, ctx.bank)).to.be.revertedWithCustomError(ctx.validation, "NoReviewers");
   });
 

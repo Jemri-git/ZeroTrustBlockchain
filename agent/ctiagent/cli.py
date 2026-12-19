@@ -5,7 +5,8 @@
                                           inscription d'une nouvelle organisation (demande + dossier)
   python -m ctiagent serve --role bank    API locale de l'agent d'une organisation
   python -m ctiagent serve-all            lance le coordinateur (8100), les 5 agents de démonstration
-                                          (8101 à 8105) et les organisations inscrites avec join
+                                          (8101 à 8105), les organisations inscrites et le service d'inscription
+  python -m ctiagent welcome              service d'inscription seul (8099), utilisé par le dashboard
   python -m ctiagent status --role bank   profil, réputation, solde
 
 Utilisateurs en mode local seulement (CTI_AUTH=local ; avec Keycloak : network/setup_keycloak.py) :
@@ -21,14 +22,12 @@ import getpass
 import json
 import secrets
 import logging
-import re
 import subprocess
 import sys
 
-from eth_account import Account
-
 from .auth import PROFILES, UserStore
-from .config import DEFAULT_PORTS, DEFAULT_RPC, data_root, joined_roles, load_accounts, load_settings
+from .config import DEFAULT_PORTS, data_root, joined_roles, load_accounts, load_settings
+from .joining import WELCOME_PORT, register, serve_welcome
 from .service import Agent
 
 ORGS = ["bank", "hospital", "telecom", "cert", "mallory"]
@@ -61,24 +60,11 @@ def join(role: str, name: str, contact: str, port: int, rpc_url: str | None) -> 
     dépôt), inscrit la demande sur la chaîne puis transmet le dossier signé au coordinateur.
     L'organisation reste « en attente » jusqu'à la décision du coordinateur.
     """
-    if not re.fullmatch(r"[a-z][a-z0-9-]{1,30}", role):
-        raise SystemExit("--role : lettres minuscules, chiffres et tirets (ex. acme)")
-    if role in {a["role"] for a in load_accounts()}:
-        raise SystemExit(f"{role} est un compte de démonstration : choisissez un autre identifiant")
-    used = {load_settings(r).port for r in joined_roles() if r != role} | set(DEFAULT_PORTS.values())
-    if port in used:
-        raise SystemExit(f"port {port} déjà utilisé par un autre agent")
-    acct_file = data_root() / role / "account.json"
-    if not acct_file.exists():
-        acct_file.parent.mkdir(parents=True, exist_ok=True)
-        acct = Account.create()
-        acct_file.write_text(json.dumps({
-            "role": role, "name": name, "address": acct.address, "privateKey": "0x" + acct.key.hex().removeprefix("0x"),
-            "port": port, "rpcUrl": rpc_url or DEFAULT_RPC["bank"],
-        }, indent=2, ensure_ascii=False), encoding="utf-8")
-        print(f"  compte créé : {acct.address} (clé privée de laboratoire dans {acct_file})")
-    ag = Agent(load_settings(role))
-    dossier, signature = ag.request_membership(contact, f"http://127.0.0.1:{port}")
+    try:
+        ag, signed = register(role, name, contact, port, rpc_url)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    dossier, signature = signed["dossier"], signed["signature"]
     print(f"  demande inscrite sur la chaîne : identifiant {dossier['orgId'][:18]}…, statut {ag.participant()['status']}")
     try:
         print(f"  coordinateur : {ag.send_dossier(dossier, signature)['status']}")
@@ -131,6 +117,9 @@ def serve_all() -> None:
     for role in ["admin"] + ORGS + joined_roles():
         procs.append(subprocess.Popen([sys.executable, "-m", "ctiagent", "serve", "--role", role]))
         print(f"  agent {role:<9} -> http://127.0.0.1:{load_settings(role).port}")
+    # Service d'inscription : formulaire « Rejoindre le consortium » du dashboard
+    procs.append(subprocess.Popen([sys.executable, "-m", "ctiagent", "welcome"]))
+    print(f"  inscription     -> http://127.0.0.1:{WELCOME_PORT}")
     try:
         for pr in procs:
             pr.wait()
@@ -156,6 +145,7 @@ def main(argv: list[str] | None = None) -> None:
     j.add_argument("--port", type=int, required=True, help="port de l'API locale de son agent")
     j.add_argument("--rpc", help="nœud Besu utilisé (défaut : celui de la banque)")
     sub.add_parser("serve-all")
+    sub.add_parser("welcome")
     st = sub.add_parser("status")
     st.add_argument("--role", required=True)
     sub.add_parser("accounts")
@@ -179,6 +169,8 @@ def main(argv: list[str] | None = None) -> None:
         join(args.role, args.name, args.contact, args.port, args.rpc)
     elif args.cmd == "serve":
         serve(args.role, args.port)
+    elif args.cmd == "welcome":
+        serve_welcome()
     elif args.cmd == "serve-all":
         serve_all()
     elif args.cmd == "status":

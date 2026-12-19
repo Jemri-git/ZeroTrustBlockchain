@@ -15,7 +15,7 @@ Dashboard React (ethers.js)  ──►  Agent CTI de l'organisation (Python / Fa
                                                                   │
                                     6 smart contracts Solidity ◄──┘ (transactions signées)
                                                                   │
-                    4 nœuds Hyperledger Besu (QBFT)  +  nœud IPFS privé (paquets chiffrés)
+                    4 nœuds Hyperledger Besu (QBFT)  +  4 nœuds IPFS privés (paquets chiffrés)
 ```
 
 ## Arborescence
@@ -23,7 +23,7 @@ Dashboard React (ethers.js)  ──►  Agent CTI de l'organisation (Python / Fa
 | Dossier | Contenu |
 |---|---|
 | `contracts/` | Contrats Solidity, tests Hardhat, script de déploiement |
-| `network/` | Génération et `docker-compose` du réseau Besu QBFT + IPFS |
+| `network/` | Génération et `docker-compose` du réseau Besu QBFT + IPFS ; `network/misp/` : deux instances MISP facultatives |
 | `agent/` | Agent CTI Python : cryptographie, STIX, IPFS, Web3, API locale, CLI, tests |
 | `dashboard/` | Interface React (Vite) |
 
@@ -43,16 +43,18 @@ python -m venv agent\.venv
 agent\.venv\Scripts\python -m pip install -r agent\requirements.txt
 
 # 2. Réseau : comptes de démo, genèse QBFT, clés des validateurs, clé du consortium,
-#    mot de passe admin Keycloak ; puis Besu, IPFS et Keycloak (http://127.0.0.1:8080)
+#    mot de passe admin Keycloak ; puis Besu, IPFS et Keycloak (http://127.0.0.1:8080),
+#    et enfin la liaison des 4 nœuds IPFS entre eux
 agent\.venv\Scripts\python network\setup_network.py
 docker compose -f network\docker-compose.yml up -d
+agent\.venv\Scripts\python network\ipfs_peering.py
 
-# 3. Contrats : tests puis déploiement sur Besu (fenêtre de relecture de 5 min en démo)
+# 3. Contrats : tests puis déploiement sur Besu (relecture de 5 min et vote d'adhésion de 15 min en démo)
 cd contracts; npm install; npx hardhat test
-$env:REVIEW_WINDOW_SECONDS=300; npx hardhat run scripts/deploy.js --network besu; cd ..
+$env:REVIEW_WINDOW_SECONDS=300; $env:MEMBER_VOTE_SECONDS=900; npx hardhat run scripts/deploy.js --network besu; cd ..
 
 # 4. Adhésion des 5 organisations de démonstration, puis lancement des agents :
-#    coordinateur (8100), organisations (8101 à 8105) et organisations inscrites avec join
+#    coordinateur (8100), organisations (8101 à 8105), organisations inscrites et service d'inscription (8099)
 cd agent
 .venv\Scripts\python -m ctiagent onboard
 .venv\Scripts\python ..\network\setup_keycloak.py demo-users   # utilisateurs Keycloak de démo
@@ -72,6 +74,25 @@ cd dashboard; npm install; npm run dev
 
   La clé figure dans l'URL d'export d'abuse.ch : l'agent ne journalise donc pas les URL de ses requêtes HTTP, et ses messages d'erreur ne la reprennent jamais.
 - **Feodo Tracker** n'exige pas de clé, mais abuse.ch indique que ce jeu de données est actuellement presque vide (une seule IP, non mise à jour depuis mars 2026).
+
+### MISP (facultatif)
+
+Deux instances MISP indépendantes, une pour la Banque et une pour l'Hôpital. Les autres organisations n'en ont pas : leurs boutons MISP sont masqués.
+
+```powershell
+agent\.venv\Scripts\python network\misp\setup_misp.py
+```
+
+Le premier lancement télécharge environ 900 Mo, puis initialise les deux instances l'une après l'autre (10 à 15 min chacune). Relancez ensuite les agents.
+
+| Organisation | Adresse | Compte administrateur | Mot de passe (dans `network\misp\.env`) |
+|---|---|---|---|
+| Banque | http://127.0.0.1:8091 | `admin@banque.example` | `MISP_BANK_ADMIN_PASSWORD` |
+| Hôpital | http://127.0.0.1:8092 | `admin@hopital.example` | `MISP_HOSPITAL_ADMIN_PASSWORD` |
+
+- **Publier depuis MISP** : dans l'onglet Publier, saisir l'identifiant de l'événement, puis « Importer de MISP ». Le titre, les indicateurs et le TLP sont repris ; l'utilisateur vérifie avant de publier.
+- **Recevoir dans MISP** : ouvrir un renseignement, puis « Importer dans MISP ».
+- **Arrêter MISP**, par exemple pour libérer de la mémoire, sans perdre les données : `docker compose -f network\misp\docker-compose.yml stop`.
 
 Pour repartir de zéro :
 1. `docker compose -f network\docker-compose.yml down -v`
@@ -94,7 +115,7 @@ Le profil vient du rôle de realm de l'utilisateur :
 |---|---|
 | lecteur | consulter le catalogue, lire et exporter les renseignements déjà accessibles |
 | analyste | + publier, importer des sources (abuse.ch, MISP), relire et voter, exporter vers MISP |
-| responsable | + engager l'organisation : payer un accès en tokens CTI, retirer une publication ; sur l'agent du coordinateur, décider des adhésions |
+| responsable | + engager l'organisation : payer un accès en tokens CTI, retirer une publication ; voter sur les adhésions ; choisir les nœuds et répondre aux demandes d'hébergement ; sur l'agent du coordinateur, donner un avis sur les demandes et suspendre un membre |
 
 ```powershell
 agent\.venv\Scripts\python network\setup_keycloak.py demo-users                # lecteur / analyste / responsable de chaque organisation
@@ -103,55 +124,86 @@ agent\.venv\Scripts\python network\setup_keycloak.py remove-user --login alice
 ```
 
 - `demo-users` crée les comptes `<organisation>.lecteur`, `<organisation>.analyste` et `<organisation>.responsable` (par exemple `bank.analyste`, `admin.responsable` pour le coordinateur). Leurs mots de passe aléatoires sont dans `agent\data\demo-credentials.txt`, hors dépôt et réservé au laboratoire.
-- Après une adhésion avec `join`, `add-user --org <identifiant>` crée les utilisateurs de la nouvelle organisation.
+- Le formulaire d'adhésion crée le premier compte (responsable) de la nouvelle organisation. Pour en ajouter d'autres, ou après une adhésion avec `join`, `add-user --org <identifiant>` crée les utilisateurs de la nouvelle organisation.
 - La console d'administration est sur http://127.0.0.1:8080/admin. Le compte `admin` a son mot de passe dans `network\.env`. On peut aussi y gérer les utilisateurs : attribut `cti_org` et rôle de realm.
 - Le realm impose des mots de passe d'au moins 10 caractères. Après 5 échecs, l'identifiant est bloqué temporairement.
 - Un jeton d'accès dure 5 minutes et le dashboard le renouvelle tout seul. La session Keycloak dure 8 heures au plus, et 30 minutes sans activité.
 - Désactiver un utilisateur dans Keycloak bloque son renouvellement. Son jeton en cours reste valable jusqu'à son expiration, soit 5 minutes au plus.
-- Sans jeton, seules trois routes restent accessibles : la configuration d'authentification, l'annuaire du coordinateur et le dépôt d'un dossier d'adhésion. Ce dépôt est authentifié par la signature du compte candidat.
+- Sans jeton, seules restent accessibles la configuration d'authentification, l'annuaire du coordinateur, le dépôt d'un dossier d'adhésion et les échanges entre agents (votes, kit, nœuds, hébergement), signés par le compte d'un membre actif. Le dépôt d'un dossier est authentifié par la signature du compte candidat.
 
-**Mode local (sans Keycloak).** Avec `$env:CTI_AUTH="local"` avant de lancer les agents, chaque agent gère ses propres comptes, et le dashboard affiche un formulaire identifiant / mot de passe :
+**Mode local (sans Keycloak).** Avec `$env:CTI_AUTH="local"` avant de lancer les agents, chaque agent gère ses propres comptes, et le dashboard affiche un formulaire identifiant / mot de passe. Dans ce mode, il doit être lié à un agent avec `VITE_AGENT_PORT` :
 - `python -m ctiagent user add|list|remove --role <organisation> ...` ;
 - `python -m ctiagent demo-users` (identifiants dans `agent\data\demo-credentials-local.txt`).
 
 ### Un dashboard par organisation
 
-En déploiement, chaque organisation utilise son propre dashboard, lié à son seul agent, sans sélecteur d'organisation :
+En déploiement, chaque organisation utilise son propre dashboard, lié à son seul agent :
 
 ```powershell
 cd dashboard
 $env:VITE_AGENT_PORT=8102; npx vite --port 5174   # dashboard de l'Hôpital : http://127.0.0.1:5174
 ```
 
-Sans `VITE_AGENT_PORT`, le dashboard est en **mode démo** :
-- avant la connexion, un sélecteur permet de choisir une organisation ;
-- après la connexion Keycloak, le dashboard passe automatiquement sur l'organisation du compte connecté. Pour changer d'organisation, il faut se déconnecter puis se connecter avec un autre compte.
+Sans `VITE_AGENT_PORT`, une seule adresse sert tout le consortium (http://127.0.0.1:5173). Il n'y a pas de liste d'organisations : après la connexion Keycloak, le dashboard ouvre l'espace de l'organisation du compte (attribut `cti_org` du jeton). Pour changer d'organisation, il faut se déconnecter puis se connecter avec un autre compte.
 
 ## Adhésion d'une organisation
 
-Le parcours suit le cahier des charges : demande, vérification par le coordinateur, admission, configuration, test puis activation.
+Le parcours suit le cahier des charges : demande, vérification par le coordinateur, admission par un vote des membres, configuration, test puis activation.
 
-1. **Demande.** L'organisation lance :
+1. **Demande.** Sur la page de connexion du dashboard, l'organisation clique sur **Rejoindre le consortium**, puis indique son nom, un email de contact, un identifiant et un mot de passe.
+   - Le service d'inscription (port 8099, lancé par `serve-all`) crée son compte, envoie la demande et démarre son agent. Elle peut se connecter aussitôt pour suivre la décision.
+   - Ce service n'écoute que sur 127.0.0.1 et accepte au plus 5 demandes par 10 minutes. Il représente, en laboratoire, le poste de l'organisation candidate : en déploiement réel, chaque organisation le ferait tourner chez elle.
+
+   La même demande peut se faire en ligne de commande :
 
    ```powershell
    cd agent
    .venv\Scripts\python -m ctiagent join --role acme --name "Acme Énergie" --contact soc@acme.example --port 8106
    ```
 
-   - La commande crée le compte et la clé de chiffrement dans `agent\data\acme\` (hors dépôt).
-   - Elle inscrit sur la chaîne un identifiant opaque, l'empreinte SHA-256 du dossier et la clé publique de chiffrement. Le nom et le contact n'y figurent pas.
-   - Elle envoie le dossier signé par le compte de l'organisation à l'agent du coordinateur.
+   - Dans les deux cas, le compte et la clé de chiffrement sont créés dans `agent\data\<organisation>\` (hors dépôt).
+   - La demande inscrit sur la chaîne un identifiant opaque, l'empreinte SHA-256 du dossier et la clé publique de chiffrement. Le nom et le contact n'y figurent pas.
+   - Le dossier est envoyé, signé par le compte de l'organisation, à l'agent du coordinateur.
 2. **Vérification.** L'agent du coordinateur accepte le dossier seulement si :
    - la signature vient bien du compte qui a fait la demande ;
    - l'empreinte et l'identifiant correspondent à la demande enregistrée sur la chaîne.
-3. **Décision.** Dans le dashboard, sélectionnez « Coordinateur », connectez-vous avec un utilisateur du coordinateur, puis ouvrez l'onglet **Adhésions**. Seul un profil responsable peut décider.
-   - Le coordinateur admet l'organisation en choisissant ses rôles (contributeur, relecteur, consommateur), ou refuse la demande avec un motif.
-   - Il peut ensuite suspendre ou réactiver un membre.
-   - Chaque décision est un événement public sur la chaîne, accompagné de l'empreinte du motif. Le motif lui-même reste dans le journal du coordinateur (`agent\data\admin\decisions.jsonl`).
+3. **Avis du coordinateur.** Connecté avec un compte responsable du coordinateur, dans l'onglet **Adhésions** :
+   - avis favorable : il choisit les rôles proposés (contributeur, relecteur, consommateur) et ouvre le vote des membres ;
+   - avis défavorable : il refuse la demande avec un motif, sans vote.
+4. **Vote des membres.** Dans l'onglet **Adhésions** de son organisation, un responsable vote pour ou contre.
+   - Il faut **2/3 des membres actifs** (arrondis au supérieur, jamais moins de 2), et non 2/3 des votes exprimés : 4 voix sur 5 membres.
+   - Le contrat admet l'organisation dès que la majorité est atteinte, et la refuse dès qu'elle est hors d'atteinte ou à l'échéance.
+   - Les membres voient le nom de la candidate et l'avis du coordinateur, pas son contact.
    - Une organisation refusée peut déposer une nouvelle demande.
-4. **Activation.** Relancez `serve-all` (ou `ctiagent serve --role acme`). L'organisation apparaît dans le sélecteur du dashboard et peut publier selon ses rôles.
+5. **Nœuds.** Le consortium n'installe pas les nœuds d'une organisation. Une fois admise, un responsable ouvre l'onglet **Mon nœud** et choisit :
+   - **Mes propres nœuds.** Il télécharge le kit de connexion (`genesis.json`, `swarm.key`, `docker-compose.yml`, instructions), lance lui-même `docker compose up -d`, puis indique l'adresse de ses nœuds Besu et IPFS. Si ses nœuds sont déjà reliés au consortium, le kit est inutile.
+   - **Nœud d'un membre.** Il choisit un membre qui a ses propres nœuds. Un responsable de ce membre accepte ou refuse dans son onglet **Mon nœud**.
+6. **Vérification et activation.** L'agent contrôle les nœuds (voir ci-dessous), puis bascule dessus sans redémarrage. Avant cela, il refuse de publier et de demander un accès. Après une demande par `join`, relancez `serve-all` (ou `ctiagent serve --role acme`) pour démarrer l'agent.
 
-L'annuaire du coordinateur (`GET /directory`) donne le nom des membres admis aux autres agents et au dashboard. Il ne diffuse ni les contacts ni les demandes en cours.
+### Vérification des nœuds
+
+| Contrôle | Besu | IPFS |
+|---|---|---|
+| Connectivité | nœud joignable, relié à d'autres nœuds | nœud joignable, relié au consortium |
+| Configuration | même bloc d'origine, contrats présents | réseau privé (`swarm.key`), échange d'un fichier d'essai |
+| Synchronisation | 5 blocs de retard au plus, même empreinte de bloc | - |
+| Identité | identifiant du nœud, pas déjà associé à une autre organisation | signature faite avec la clé du nœud |
+
+- L'association est signée avec le compte de l'organisation et enregistrée par le coordinateur, qui refuse un nœud déjà associé à un autre membre.
+- Pour IPFS, la signature prouve que l'organisation contrôle le nœud. Besu n'offre pas d'équivalent : le contrôle repose sur l'accès à son API d'administration, limitée à 127.0.0.1 dans le kit.
+- Le nœud Besu associé **n'est pas validateur** : il copie la chaîne et transmet les transactions. Devenir validateur est une autre décision, prise par plus de la moitié des validateurs (`qbft_proposeValidatorVote`), hors de l'application.
+- Le blocage avant association est fait par l'agent, pas par les contrats.
+- Un nœud Besu de plus occupe 600 Mo à 1 Go de mémoire pendant la copie de la chaîne.
+
+**Suspension.** Le coordinateur peut suspendre un membre immédiatement, avec un motif. Les autres membres votent ensuite pour confirmer, avec la même majorité. Sans confirmation à l'échéance, la suspension est levée. Un membre dont la suspension n'est pas confirmée compte toujours dans la majorité : le coordinateur ne peut pas abaisser le seuil d'un vote en suspendant des membres.
+
+**Membres fondateurs.** Au démarrage, il n'y a personne pour voter : le coordinateur admet seul les 5 premières organisations (`FOUNDER_LIMIT`). Ce quota est fixé au déploiement et ne se recharge pas.
+
+**Durée d'un vote.** Elle est fixée au déploiement : 7 jours par défaut, 15 minutes en démo (`MEMBER_VOTE_SECONDS=900`). L'agent du coordinateur clôt les votes arrivés à échéance ; s'il est arrêté, les agents des membres le font 30 secondes plus tard.
+
+Chaque avis, vote et résultat est un événement public sur la chaîne. Le texte des motifs reste dans le journal du coordinateur (`agent\data\admin\decisions.jsonl`), seule son empreinte est publiée.
+
+L'annuaire du coordinateur (`GET /directory`) donne le nom des membres admis aux autres agents et au dashboard. Il ne diffuse ni les contacts ni les demandes en cours. Le nom des candidates soumises au vote est réservé aux membres actifs, dont l'agent signe sa requête (`POST /organizations/votes`).
 
 Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur reste une décision de gouvernance distincte (vote `qbft_proposeValidatorVote` des validateurs existants).
 
@@ -159,11 +211,15 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 
 1. **Publication** : l'agent du producteur importe des IoC (saisie, flux abuse.ch ou événement MISP).
    - Il retire les IP et domaines internes et les doublons, puis produit un bundle STIX 2.1.
-   - Il chiffre le bundle en AES-256-GCM et le dépose sur IPFS.
+   - Il chiffre le bundle en AES-256-GCM et le dépose sur le nœud IPFS de son organisation.
    - Il appelle `CTIRegistry.submitIntel` avec seulement le CID, le SHA-256 du paquet chiffré, une empreinte HMAC de déduplication, le niveau TLP et le type.
 2. **Relecture** : `ValidationManager` tire au sort 3 relecteurs parmi les membres, pondérés par leur réputation.
    - L'agent du producteur leur remet la clé dans une enveloppe ECIES (`AccessManager.deliverKey`).
-3. **Décision** : il faut au moins 2/3 de votes favorables parmi les votes exprimés.
+3. **Décision** : le quorum porte sur les relecteurs **désignés**, pas sur les votes exprimés.
+   - **Validé** : au moins 2 votes favorables sur 3 (2/3 des relecteurs désignés, jamais moins de 2). Un seul vote favorable ne valide donc jamais un renseignement.
+   - **Rejeté** : assez de votes défavorables pour que ce quorum soit hors d'atteinte (2 contre sur 3).
+   - **Non concluant** : ni l'un ni l'autre à l'échéance, par exemple 1 seul vote ou 1 pour et 1 contre. Le producteur n'est ni récompensé ni pénalisé, les relecteurs absents perdent de la réputation, et le renseignement peut être republié.
+   - Une publication exige au moins 2 relecteurs possibles.
    - Le statut affiché est « validé par les pairs » : il ne prouve pas qu'un indicateur est réellement malveillant.
 4. **Réputation** : `R = 0,8·R + 0,2·résultat`, mise à jour pour le producteur et pour chaque relecteur (aligné, dissident ou absent).
 5. **Récompense** : `100 CTI × (0,5·qualité + 0,25·fraîcheur + 0,25·unicité)` pour le producteur, et 10 CTI par relecteur aligné.
@@ -179,15 +235,17 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 
 | Suite | Commande | Résultat |
 |---|---|---|
-| Contrats (Hardhat) | `cd contracts; npx hardhat test` | 31 tests |
-| Couverture des contrats | `npx hardhat coverage` | 92,9 % des lignes, 65 % des branches |
-| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 11 tests |
-| Agent, bout en bout sur Besu + IPFS (+ Keycloak) | `.venv\Scripts\python -m pytest tests\test_integration.py` | 7 tests (ignorés si le réseau est arrêté) |
+| Contrats (Hardhat) | `cd contracts; npx hardhat test` | 48 tests |
+| Couverture des contrats | `npx hardhat coverage` | 94,7 % des lignes, 73 % des branches |
+| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 20 tests |
+| Agent, bout en bout sur Besu + IPFS (+ Keycloak) | `.venv\Scripts\python -m pytest tests\test_integration.py` | 9 tests (ignorés si le réseau est arrêté) |
 | Parcours d'adhésion | manuel, voir ci-dessous | |
 
 Les tests de bout en bout vérifient :
 - l'anonymisation ;
 - l'absence de contenu lisible sur IPFS ;
+- la réplication : un paquet vérifié par les relecteurs est épinglé sur au moins 3 nœuds IPFS ;
+- le parcours MISP Banque → CTI-Chain → MISP Hôpital : TLP et origine conservés, pas de doublon, pas de republication (ignoré si MISP est arrêté) ;
 - la relecture et le vote dissident minoritaire ;
 - l'accès AMBER payant ;
 - le refus d'un paquet altéré et d'un doublon ;
@@ -201,6 +259,11 @@ Parcours d'adhésion vérifié à la main sur Besu :
 - un agent autre que le coordinateur ne peut pas décider (HTTP 403) ;
 - un refus exige un motif ;
 - une organisation refusée peut redemander, puis être admise et publier.
+
+Vote des membres vérifié sur Besu, avec des contrats séparés :
+- l'admission à la 4e voix sur 5, puis le versement de la dotation de 50 CTI ;
+- le refus du vote d'un lecteur (HTTP 403) et d'une candidate sur son propre cas (`NotEligible`) ;
+- la levée d'une suspension non confirmée, close par un agent membre alors que le coordinateur est arrêté.
 
 ## Simulation d'empoisonnement
 
@@ -216,6 +279,8 @@ Le script fait tourner les **vrais contrats** sur le réseau Hardhat en mémoire
 - **Coalition malveillante :** 0 %, 20 % ou 33 % des membres, avec deux stratégies :
   - **naïve** : publie toujours du faux, approuve le faux de la coalition et rejette le vrai des honnêtes ;
   - **camouflée** : publie 50 % de vrai et vote honnêtement, sauf pour protéger le faux de la coalition.
+
+Dans la simulation, les trois relecteurs votent toujours : le quorum sur les relecteurs désignés y donne donc les mêmes décisions que l'ancienne règle.
 
 Résultats bruts dans `results/simulation.json`. L'évolution de la réputation est dans `results/simulation-reputation.csv`. Les chiffres ci-dessous viennent de la graine 42.
 
@@ -253,23 +318,25 @@ Résultats dans `results/gas.json`. Le prix du gas est nul sur le consortium : c
 
 | Opération | Gas |
 |---|---|
-| `requestMembership` / `approve` | 205 176 / 106 188 |
-| `submitIntel` (5 membres, tirage de 3 relecteurs) | 716 983 |
-| `deliverKey` (enveloppe ECIES de 125 octets) | 153 292 |
+| `requestMembership` / `approve` (fondateur) | 249 700 / 131 032 |
+| `openAdmissionVote` (5 membres) | 109 108 |
+| `voteOnMember` / dernier vote avec admission | 57 836 / 119 774 |
+| `submitIntel` (5 membres, tirage de 3 relecteurs) | 724 147 |
+| `deliverKey` (enveloppe ECIES de 125 octets) | 153 316 |
 | `vote` | 59 724 |
-| `vote` final (clôture, réputation de 4 comptes, récompenses) | 386 984 |
-| `finalize` après échéance sans vote | 96 456 |
-| `requestAccess` AMBER (paiement de 5 CTI) | 113 302 |
-| `publishClearKey` / `revoke` | 83 210 / 32 815 |
-| Déploiement des 6 contrats | 7 888 851 |
+| `vote` final (clôture, réputation de 4 comptes, récompenses) | 387 244 |
+| `finalize` après échéance sans vote (non concluant) | 108 802 |
+| `requestAccess` AMBER (paiement de 5 CTI) | 113 215 |
+| `publishClearKey` / `revoke` | 83 143 / 32 837 |
+| Déploiement des 6 contrats | 8 857 107 |
 
 Le coût de `submitIntel` croît linéairement avec la taille du consortium, car le tirage parcourt tous les relecteurs :
 
 | Membres | 5 | 10 | 20 | 40 |
 |---|---|---|---|---|
-| Gas moyen | 682 581 | 754 886 | 884 340 | 1 116 370 |
+| Gas moyen | 682 402 | 751 693 | 880 231 | 1 114 060 |
 
-Cela fait environ 12 000 à 14 000 gas par membre supplémentaire. Avec le plafond de 100 membres, une publication coûterait environ 1,9 million de gas.
+Cela fait environ 12 000 à 14 000 gas par membre supplémentaire. Avec le plafond de 100 membres, une publication coûterait environ 1,8 million de gas.
 
 ### Débit et latence sur Besu
 
@@ -321,20 +388,30 @@ Médiane sur 5 répétitions. Résultats dans `results/agent-pipeline.json`.
 - **Signature des transactions par l'agent, pas par MetaMask.** Les clés de l'organisation (transaction, chiffrement, clés des paquets) restent dans l'agent local. Le dashboard lit la chaîne directement avec ethers.js pour la vue consortium et le journal d'audit.
 - **ECIES implémenté avec `cryptography`** (ECDH secp256k1 + HKDF-SHA256 + AES-GCM), car `eciespy` ne s'installe pas sous Python 3.14.
 - **Quorum exprimé en fraction exacte (2/3).** Une valeur en points de base (6 667) rejetait à tort un vote 2 pour / 1 contre ; ce bug a été détecté par le test de bout en bout.
-- **Un seul nœud IPFS privé** partagé, pour le laboratoire.
+- **MISP reste l'outil local de chaque organisation.** Les deux instances ne se synchronisent pas entre elles : les renseignements passent par CTI-Chain.
+  - Import depuis MISP : seuls les attributs `to_ids` sont repris. Un événement ou un attribut limité à l'organisation n'est jamais partagé. Le TLP proposé est le plus restrictif de ceux trouvés.
+  - Import vers MISP : l'événement porte le TLP, l'étiquette `cti-chain` et un attribut d'origine (numéro, producteur, registre, empreinte). Il reste limité à l'organisation, donc il ne repart pas vers le consortium.
+  - L'UUID de l'événement est calculé à partir du registre et du numéro du renseignement : un second import retrouve l'événement au lieu de créer un doublon.
+  - L'agent utilise un compte MISP dédié, sans droits d'administration. Sa clé d'API est dans `network/misp/agents.json`, hors dépôt.
+- **Un nœud IPFS privé par organisation** (Banque 5001, Hôpital 5011, Télécom 5021, CERT 5031), comme pour Besu. Le coordinateur, Mallory et les organisations inscrites avec `join` utilisent celui de la Banque.
+  - Les nœuds forment un essaim privé : `swarm.key` commune, aucun pair public, et chacun déclare les trois autres comme pairs permanents (`network/ipfs_peering.py`).
+  - Chaque agent épingle sur son nœud les paquets dont il a vérifié l'empreinte. Un paquet lu par ses relecteurs existe donc sur plusieurs nœuds, et reste lisible si le nœud du producteur s'arrête (vérifié en arrêtant `cti-ipfs-bank`).
+  - L'API de chaque nœud n'écoute que sur 127.0.0.1 ; les nœuds s'échangent les paquets, toujours chiffrés, par le port 4001 du réseau Docker.
 
 ## Limites connues
 
 - Le tirage des relecteurs utilise un aléa dérivé du bloc précédent, qu'un validateur de blocs peut influencer.
-- L'agent du producteur doit être en ligne pour remettre les clés.
+- L'agent du producteur doit être en ligne pour remettre les clés. Les paquets, eux, restent disponibles grâce à la réplication IPFS.
 - Une copie déjà déchiffrée ne peut pas être reprise après révocation.
 - Keycloak tourne en mode développement (`start-dev`, base H2 dans un volume Docker, HTTP). En production : mode `start`, base PostgreSQL, HTTPS, double facteur, et fédération avec l'annuaire de chaque organisation.
 - Le client `cti-cli` (mot de passe direct) ne sert qu'aux tests du laboratoire. Il faut le désactiver en production.
 - Les échanges avec les agents passent en HTTP non chiffré : c'est acceptable seulement parce qu'ils écoutent sur 127.0.0.1. Un déploiement réel demande du HTTPS.
-- Le coordinateur est un point de décision unique. Le vote collectif des membres sur une admission n'est pas implémenté.
+- Le coordinateur garde un pouvoir de filtrage : il peut refuser une demande sans vote. Il choisit aussi seul les 5 membres fondateurs et règle les paramètres des autres contrats.
 - Les comptes de démonstration et leurs clés privées sont dans `network/accounts.json`. Ce sont des clés de laboratoire, à ne jamais réutiliser.
-- Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée.
-- L'import et l'export MISP sont codés mais n'ont pas été testés contre une instance MISP réelle.
+- Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée. Le kit relie les nœuds par un réseau Docker, là où un déploiement réel utiliserait Internet ou un VPN.
+- `swarm.key` ferme le réseau IPFS, mais rien ne filtre les nœuds Besu : une liste de nœuds autorisés serait nécessaire en production.
+- Un hébergeur ne peut pas encore mettre fin à un hébergement accepté ; l'organisation hébergée peut changer de nœud à tout moment.
+- Les deux instances MISP partagent un serveur MariaDB et un serveur Valkey pour tenir sur un PC, et communiquent en HTTP sur 127.0.0.1. En production, chaque organisation a la sienne, en HTTPS.
 - L'import URLhaus a été testé jusqu'au refus d'une clé invalide par abuse.ch, mais pas avec une vraie Auth-Key.
 - Non implémentés pour l'instant :
   - les bonus (ZKP, confidentialité différentielle, apprentissage fédéré).
