@@ -119,6 +119,7 @@ agent\.venv\Scripts\python network\vault\setup_vault.py ouvrir
 - Une organisation inscrite après l'installation a ses clés directement dans le coffre, jamais dans un fichier.
 - Si le coffre est verrouillé ou arrêté, les agents refusent de démarrer : ils ne reviennent pas aux fichiers.
 - Les fichiers d'origine ne sont pas supprimés par l'installation : tant qu'ils existent, ils restent lisibles en clair.
+- Si vous les retirez, gardez `accounts.json` et `account.json` sans leur champ `privateKey` : les agents y lisent les noms et les adresses. Le redéploiement des contrats sur Besu a besoin de ces clés dans `accounts.json`.
 - La clé de déverrouillage, le jeton d'administration (`network/vault/keys.json`) et les accès des agents (`agent/data/<role>/vault.json`) sont chiffrés par Windows (DPAPI) pour ce compte Windows. Un programme lancé par ce même compte peut donc encore les utiliser.
 - Pendant son travail, l'agent a la clé en mémoire. Le service d'inscription peut créer des accès aux organisations inscrites, mais pas aux fondateurs.
 - Ne lancez pas `docker compose down -v` dans `network/vault` : le volume contient les clés.
@@ -445,7 +446,7 @@ Médiane sur 5 répétitions. Résultats dans `results/agent-pipeline.json`.
   - Import depuis MISP : seuls les attributs `to_ids` sont repris. Un événement ou un attribut limité à l'organisation n'est jamais partagé. Le TLP proposé est le plus restrictif de ceux trouvés.
   - Import vers MISP : l'événement porte le TLP, l'étiquette `cti-chain` et un attribut d'origine (numéro, producteur, registre, empreinte). Il reste limité à l'organisation, donc il ne repart pas vers le consortium.
   - L'UUID de l'événement est calculé à partir du registre et du numéro du renseignement : un second import retrouve l'événement au lieu de créer un doublon.
-  - L'agent utilise un compte MISP dédié, sans droits d'administration. Sa clé d'API est dans `network/misp/agents.json`, hors dépôt.
+  - L'agent utilise un compte MISP dédié, sans droits d'administration. Sa clé d'API est dans `network/misp/agents.json`, hors dépôt, ou dans le coffre.
 - **Un nœud IPFS privé par organisation** (Banque 5001, Hôpital 5011, Télécom 5021, CERT 5031), comme pour Besu. Le coordinateur, Mallory et les organisations inscrites avec `join` utilisent celui de la Banque.
   - Les nœuds forment un essaim privé : `swarm.key` commune, aucun pair public, et chacun déclare les trois autres comme pairs permanents (`network/ipfs_peering.py`).
   - Chaque agent épingle sur son nœud les paquets dont il a vérifié l'empreinte. Un paquet lu par ses relecteurs existe donc sur plusieurs nœuds, et reste lisible si le nœud du producteur s'arrête (vérifié en arrêtant `cti-ipfs-bank`).
@@ -460,7 +461,7 @@ Médiane sur 5 répétitions. Résultats dans `results/agent-pipeline.json`.
 - Le client `cti-cli` (mot de passe direct) ne sert qu'aux tests du laboratoire. Il faut le désactiver en production.
 - Les échanges avec les agents passent en HTTP non chiffré : c'est acceptable seulement parce qu'ils écoutent sur 127.0.0.1. Un déploiement réel demande du HTTPS.
 - Le coordinateur garde un pouvoir de filtrage : il peut refuser une demande sans vote. Il choisit aussi seul les 5 membres fondateurs et règle les paramètres des autres contrats.
-- Les comptes de démonstration et leurs clés privées sont dans `network/accounts.json`. Ce sont des clés de laboratoire, à ne jamais réutiliser.
+- Les comptes de démonstration sont dans `network/accounts.json`, avec leurs clés privées si le coffre n'est pas utilisé. Ce sont des clés de laboratoire, à ne jamais réutiliser.
 - Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée. Une organisation peut rejoindre depuis une autre machine, mais les quatre validateurs restent sur celle du consortium.
 - `swarm.key` ferme le réseau IPFS, mais rien ne filtre les nœuds Besu : une liste de nœuds autorisés serait nécessaire en production.
 - Un hébergeur ne peut pas encore mettre fin à un hébergement accepté ; l'organisation hébergée peut changer de nœud à tout moment.
