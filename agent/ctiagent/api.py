@@ -27,6 +27,7 @@ from requests.exceptions import ConnectionError as NodeUnreachable
 from .auth import InvalidToken, KeycloakVerifier, LoginLocked, Session, UserStore, WrongOrganisation, can
 from .chain import ChainError
 from .config import load_settings
+from .vault import VaultError
 from .crypto import IntegrityError
 from .gateway import add_rpc_route
 from .nodes import NodeRequired
@@ -189,6 +190,10 @@ def create_app(role: str | None = None) -> FastAPI:
     async def _node_down(_req, _exc: NodeUnreachable):
         return JSONResponse(status_code=503, content={"error": "node-down",
                             "detail": f"le nœud Besu utilisé par votre organisation ne répond pas ({agent.s.rpc_url})"})
+
+    @app.exception_handler(VaultError)
+    async def _vault(_req, exc: VaultError):
+        return JSONResponse(status_code=503, content={"error": "vault", "detail": str(exc)})
 
     @app.exception_handler(NoKeyYet)
     async def _nokey(_req, exc: NoKeyYet):

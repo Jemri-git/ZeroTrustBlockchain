@@ -39,6 +39,7 @@ class Agent:
         # Clés des paquets produits, rangées par déploiement : après un redéploiement des contrats,
         # la numérotation des renseignements repart à 1 et ne doit pas reprendre d'anciennes clés.
         registry = self.chain.c["registry"].address
+        self._vault = settings.vault
         self._keys_file = settings.data_dir / f"package_keys-{registry[2:10].lower()}.json"
         self._keys: dict[str, str] = self._read_keys()
         self._last_block = -1
@@ -48,7 +49,13 @@ class Agent:
 
     # ------------------------------------------------------------ clés locales
 
+    _vault = None  # coffre à clés ; sans lui, les clés sont dans des fichiers de agent/data/<role>/
+
     def _load_or_create_enc_key(self):
+        if self.s.vault:
+            stored = self.s.vault.update("encryption", lambda cur: cur or {
+                "pem": crypto.private_key_to_pem(crypto.generate_encryption_key()).decode()})
+            return crypto.private_key_from_pem(stored["pem"].encode())
         path = self.s.data_dir / "encryption_key.pem"
         if path.exists():
             return crypto.private_key_from_pem(path.read_bytes())
@@ -61,6 +68,8 @@ class Agent:
         return crypto.public_key_bytes(self._enc_key)
 
     def _read_keys(self) -> dict[str, str]:
+        if self._vault:
+            return self._vault.read(self._keys_file.stem) or {}
         return json.loads(self._keys_file.read_text(encoding="utf-8")) if self._keys_file.exists() else {}
 
     # Publications simultanées et surveillance de la chaîne écrivent dans le même fichier.
@@ -69,9 +78,16 @@ class Agent:
     def _update_keys(self, add: dict[str, str], drop: str | None = None) -> None:
         # Un autre processus de la même organisation (script, test) a pu ajouter des clés :
         # on repart du fichier pour ne pas les effacer, et on le remplace d'un seul coup.
-        with self._keys_lock:
-            keys = {**self._keys, **self._read_keys(), **add}
+        def merge(stored: dict[str, str]) -> dict[str, str]:
+            keys = {**self._keys, **stored, **add}
             keys.pop(drop, None)
+            return keys
+
+        with self._keys_lock:
+            if self._vault:
+                self._keys = self._vault.update(self._keys_file.stem, merge)
+                return
+            keys = merge(self._read_keys())
             tmp = self._keys_file.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
             with tmp.open("w", encoding="utf-8") as f:
                 json.dump(keys, f, indent=2)

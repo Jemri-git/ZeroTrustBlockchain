@@ -69,7 +69,7 @@ def add_rpc_route(app: FastAPI, node_url) -> None:
 
 
 def create_gateway() -> FastAPI:
-    s = load_settings("admin")
+    s = load_settings("admin", secrets=False)
     app = FastAPI(title="CTI-Chain - passerelle", docs_url=None, redoc_url=None, openapi_url=None)
     http = httpx.AsyncClient(base_url=s.coordinator_url, timeout=60)
     add_rpc_route(app, lambda: s.rpc_url)

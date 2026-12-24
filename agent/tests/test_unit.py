@@ -357,7 +357,7 @@ def _node_agent(tmp_path, account, members, role="atlas"):
     a = Agent.__new__(Agent)
     a.s = SimpleNamespace(role=role, name=role, address=account.address, private_key=account.key, data_dir=data,
                           rpc_url="http://127.0.0.1:1", ipfs_url="http://127.0.0.1:2", port=8108, remote=False,
-                          coordinator_url="http://100.64.0.7:8098")
+                          coordinator_url="http://100.64.0.7:8098", consortium_key=b"\x11" * 32, vault=None)
     a._is_coord = role == "admin"
     a.participant = lambda acc=None: {"status": "Active" if acc in members else "Pending"}
     a.names = lambda: {m: "Membre" for m in members}
@@ -524,3 +524,67 @@ def test_connection_kit_is_complete_and_for_members_only(tmp_path, monkeypatch):
     assert not any("172.28" in t or "network_cti" in t for t in files.values())
     with pytest.raises(PermissionError):
         call(None, "", "kit de connexion", key=stranger.key).json()
+
+
+def test_keys_stay_in_the_vault(tmp_path, monkeypatch):
+    """Avec un coffre : aucune clé lue ni écrite dans un fichier, et aucun repli s'il est verrouillé."""
+    import httpx
+
+    from ctiagent import vault
+    from ctiagent.config import load_settings
+    from ctiagent.service import Agent
+
+    secrets, state = {"bank/account": [{"privateKey": "0x" + "2" * 64}]}, {"sealed": False, "logins": 0}
+
+    def server(req: httpx.Request) -> httpx.Response:
+        if state["sealed"]:
+            return httpx.Response(503, json={"errors": ["Vault is sealed"]})
+        if req.url.path == "/v1/auth/approle/login":
+            state["logins"] += 1
+            return httpx.Response(200, json={"auth": {"client_token": f"t{state['logins']}"}})
+        if req.headers["X-Vault-Token"] != f"t{state['logins']}" or not req.url.path.startswith("/v1/cti/data/orgs/bank/"):
+            return httpx.Response(403, json={})
+        versions = secrets.setdefault(req.url.path.removeprefix("/v1/cti/data/orgs/"), [])
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": {"data": versions[-1], "metadata": {"version": len(versions)}}}) \
+                if versions else httpx.Response(404, json={"errors": []})
+        body = json.loads(req.content)
+        if body["options"]["cas"] != len(versions):
+            return httpx.Response(400, json={"errors": ["check-and-set parameter did not match"]})
+        versions.append(body["data"])
+        return httpx.Response(200, json={})
+
+    client = httpx.Client
+    monkeypatch.setattr(vault.httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(server), **kw))
+    data = tmp_path / "data"
+    vault.write_private(data / "vault.json", {"url": "http://coffre"})
+    vault.write_private(data / "bank" / "vault.json", {"entry": "approle", "roleId": "bank", "secretId": vault.protect("s")})
+    (tmp_path / "accounts.json").write_text(json.dumps([
+        {"role": r, "name": r, "address": "0x0", "privateKey": "0x" + "1" * 64} for r in ("bank", "cert")]))
+    monkeypatch.setenv("CTI_ACCOUNTS", str(tmp_path / "accounts.json"))
+    monkeypatch.setenv("CTI_DATA_DIR", str(data))
+
+    s = load_settings("bank")
+    assert s.private_key == "0x" + "2" * 64  # celle du coffre, pas celle du fichier
+    a = Agent.__new__(Agent)
+    a.s, a._vault, a._keys_file = s, s.vault, s.data_dir / "package_keys-aa.json"
+    a._keys = a._read_keys()
+    key = a._load_or_create_enc_key()
+    assert crypto.public_key_bytes(a._load_or_create_enc_key()) == crypto.public_key_bytes(key)
+    a._update_keys({"pending:ff": "00"})
+    s.vault.update("package_keys-aa", lambda cur: {**cur, "9": "99"})  # autre processus
+    state["logins"] += 1                                               # jeton expiré
+    a._save_package_key(1, b"\x01", "pending:ff")
+    assert secrets["bank/package_keys-aa"][-1] == {"1": "01", "9": "99"}
+    assert [p.name for p in s.data_dir.iterdir()] == ["vault.json"]
+
+    with pytest.raises(vault.VaultError, match="refuse"):
+        s.vault.call("GET", "cti/data/orgs/cert/account")
+    with pytest.raises(vault.VaultError, match="pas dans le coffre"):
+        load_settings("cert")
+    assert load_settings("cert", secrets=False).private_key == ""
+    state["sealed"] = True
+    with pytest.raises(vault.VaultError, match="verrouillé"):
+        load_settings("bank")
+    with pytest.raises(vault.VaultError, match="verrouillé"):
+        a._update_keys({"2": "02"})

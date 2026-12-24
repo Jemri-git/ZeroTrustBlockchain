@@ -100,6 +100,30 @@ Pour repartir de zéro :
 3. Supprimer `agent\data`.
 4. Reprendre à l'étape 3.
 
+### Coffre à clés Vault (facultatif)
+
+Sans coffre, les clés des organisations sont dans des fichiers non chiffrés. [HashiCorp Vault](https://developer.hashicorp.com/vault/docs) les garde chiffrées, avec un accès par organisation et un journal des accès. Agents arrêtés, depuis la racine du projet :
+
+```powershell
+agent\.venv\Scripts\python network\vault\setup_vault.py installer   # démarre le coffre et y copie les clés
+agent\.venv\Scripts\python network\vault\setup_vault.py secours     # affiche la clé de déverrouillage, à noter hors du PC
+```
+
+**Après chaque redémarrage de Docker**, le coffre est verrouillé. À lancer avant `serve-all` :
+
+```powershell
+agent\.venv\Scripts\python network\vault\setup_vault.py ouvrir
+```
+
+- Le coffre contient la clé du compte blockchain, la clé de chiffrement, les clés des renseignements publiés, la clé commune et la clé d'API MISP de chaque organisation. Une organisation ne peut pas lire l'espace d'une autre.
+- Une organisation inscrite après l'installation a ses clés directement dans le coffre, jamais dans un fichier.
+- Si le coffre est verrouillé ou arrêté, les agents refusent de démarrer : ils ne reviennent pas aux fichiers.
+- Les fichiers d'origine ne sont pas supprimés par l'installation : tant qu'ils existent, ils restent lisibles en clair.
+- La clé de déverrouillage, le jeton d'administration (`network/vault/keys.json`) et les accès des agents (`agent/data/<role>/vault.json`) sont chiffrés par Windows (DPAPI) pour ce compte Windows. Un programme lancé par ce même compte peut donc encore les utiliser.
+- Pendant son travail, l'agent a la clé en mémoire. Le service d'inscription peut créer des accès aux organisations inscrites, mais pas aux fondateurs.
+- Ne lancez pas `docker compose down -v` dans `network/vault` : le volume contient les clés.
+- Restent dans des fichiers : les clés des validateurs (`network/nodes/`), `swarm.key` et les mots de passe de `network/.env` et `network/misp/.env`, lus directement par les conteneurs.
+
 ## Utilisateurs et profils
 
 L'identité des utilisateurs est gérée par **Keycloak** (realm `cti-chain`, http://127.0.0.1:8080). Le dashboard connecte l'utilisateur par OpenID Connect (code d'autorisation + PKCE), puis envoie son jeton d'accès à l'agent.
@@ -266,7 +290,7 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 |---|---|---|
 | Contrats (Hardhat) | `cd contracts; npx hardhat test` | 48 tests |
 | Couverture des contrats | `npx hardhat coverage` | 94,7 % des lignes, 73 % des branches |
-| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 22 tests |
+| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 23 tests |
 | Agent, bout en bout sur Besu + IPFS (+ Keycloak) | `.venv\Scripts\python -m pytest tests\test_integration.py` | 9 tests (ignorés si le réseau est arrêté) |
 | Parcours d'adhésion | manuel, voir ci-dessous | |
 

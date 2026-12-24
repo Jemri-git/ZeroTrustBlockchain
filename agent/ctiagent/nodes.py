@@ -101,13 +101,13 @@ class NodeRegistry:
         log.info("kit de connexion remis à %s", account)
         net = ROOT / "network"
         besu, ipfs = _founder_besu_ids(), _founder_ipfs()
-        key = net / "consortium.key"
+        key = self.agent.s.consortium_key
         return {
             # Pour une organisation sur une autre machine : mêmes nœuds, joints par l'adresse du consortium
             "remote": {"besu": [[i, FOUNDER_BESU_PORT[r]] for r, i in besu.items()],
                        "ipfs": [[p["ID"], FOUNDER_IPFS_PORT[r]] for r, p in ipfs.items()]},
             # Clé commune des membres, qui sert à repérer les doublons sans révéler les indicateurs
-            "consortiumKey": key.read_text().strip() if key.exists() else None,
+            "consortiumKey": key.hex() or None,
             "genesis": (net / "genesis.json").read_text(encoding="utf-8"),
             "swarmKey": (net / "ipfs" / "swarm.key").read_text(encoding="utf-8"),
             "bootnodes": [f"enode://{i}@{FOUNDER_BESU_IP[r]}:30303" for r, i in besu.items()],
@@ -321,6 +321,9 @@ class NodeManager:
         value = self._coordinator("/organizations/kit", "kit de connexion").json().get("consortiumKey")
         if not value:
             raise ValueError("le coordinateur n'a pas transmis la clé commune du consortium")
+        if self.s.vault:
+            self.s.vault.write("consortium", {"key": value})
+            return bytes.fromhex(value)
         path = Path(os.environ.get("CTI_CONSORTIUM_KEY_FILE", ROOT / "network" / "consortium.key"))
         path.write_text(value, encoding="utf-8")
         return bytes.fromhex(value)

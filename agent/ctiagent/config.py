@@ -10,6 +10,8 @@ CTI_ABUSECH_KEY (Auth-Key abuse.ch, pour URLhaus),
 CTI_COORDINATOR_URL (agent du coordinateur : dossiers d'adhésion et annuaire),
 CTI_AUTH (keycloak par défaut, ou local), CTI_KEYCLOAK_URL, CTI_KEYCLOAK_REALM.
 
+Si agent/data/vault.json existe, les clés viennent du coffre Vault et non de ces fichiers (voir vault.py).
+
 Sur la machine d'une organisation qui rejoint un consortium hébergé ailleurs, agent/data/consortium.json
 (écrit par « ctiagent connect ») indique la passerelle du consortium. Cette machine n'a ni
 network/accounts.json ni Keycloak : ses utilisateurs sont gérés par son propre agent (mode local).
@@ -20,6 +22,8 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import vault
 
 ROOT = Path(__file__).resolve().parents[2]  # racine du dépôt cti-chain
 
@@ -67,6 +71,7 @@ class Settings:
     remote: bool = False  # consortium hébergé sur une autre machine
     keycloak_url: str = "http://127.0.0.1:8080"
     keycloak_realm: str = "cti-chain"
+    vault: vault.Vault | None = None  # coffre à clés de l'organisation, s'il est installé
 
 
 def load_accounts(path: Path | None = None) -> list[dict]:
@@ -101,7 +106,8 @@ def _misp_access(role: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8")).get(role, {}) if path.exists() else {}
 
 
-def load_settings(role: str | None = None) -> Settings:
+def load_settings(role: str | None = None, secrets: bool = True) -> Settings:
+    """secrets=False : réglages publics seulement (nom, adresse, port), sans lire aucune clé."""
     role = role or os.environ.get("CTI_ROLE", "bank")
     accounts = {a["role"]: a for a in load_accounts()}
     own = data_root() / role / "account.json"
@@ -114,7 +120,22 @@ def load_settings(role: str | None = None) -> Settings:
     key_file = Path(os.environ.get("CTI_CONSORTIUM_KEY_FILE", ROOT / "network" / "consortium.key"))
     data_dir = data_root() / role
     data_dir.mkdir(parents=True, exist_ok=True)
-    misp = _misp_access(role)
+    private_key, common, misp, store = "", b"", {}, None
+    if secrets:
+        store = vault.open_for(data_root(), role)
+        if store:
+            account = store.read("account")
+            if not account:
+                raise vault.VaultError(f"la clé de « {role} » n'est pas dans le coffre : relancez « setup_vault.py installer »")
+            private_key = account["privateKey"]
+            common = bytes.fromhex((store.read("consortium") or {}).get("key", ""))
+            misp = store.read("misp") or {}
+        else:
+            private_key = acct["privateKey"]
+            misp = _misp_access(role)
+            # Absente tant que l'organisation n'est pas admise : voir NodeManager.consortium_key
+            if key_file.exists() or not gateway_url():
+                common = bytes.fromhex(key_file.read_text().strip())
     entry_rpc = acct.get("rpcUrl") or DEFAULT_RPC.get(role, DEFAULT_RPC["admin"])
     entry_ipfs = acct.get("ipfsUrl") or DEFAULT_IPFS.get(role, DEFAULT_IPFS["admin"])
     node_file = data_dir / "node.json"  # nœuds associés dans l'onglet « Mon nœud »
@@ -123,14 +144,13 @@ def load_settings(role: str | None = None) -> Settings:
         role=role,
         name=acct["name"],
         address=acct["address"],
-        private_key=acct["privateKey"],
+        private_key=private_key,
         rpc_url=os.environ.get("CTI_RPC_URL", node.get("rpcUrl") or entry_rpc),
         ipfs_url=os.environ.get("CTI_IPFS_URL", node.get("ipfsUrl") or entry_ipfs),
         entry_rpc_url=entry_rpc,
         entry_ipfs_url=entry_ipfs,
         deployment_file=Path(os.environ.get("CTI_DEPLOYMENT", ROOT / "contracts" / "deployments" / "besu.json")),
-        # Absente tant que l'organisation n'est pas admise : voir NodeManager.consortium_key
-        consortium_key=bytes.fromhex(key_file.read_text().strip()) if key_file.exists() or not gateway_url() else b"",
+        consortium_key=common,
         data_dir=data_dir,
         misp_url=os.environ.get("CTI_MISP_URL", misp.get("url")),
         misp_key=os.environ.get("CTI_MISP_KEY", misp.get("key")),
@@ -141,4 +161,5 @@ def load_settings(role: str | None = None) -> Settings:
         remote=gateway_url() is not None,
         keycloak_url=os.environ.get("CTI_KEYCLOAK_URL", "http://127.0.0.1:8080"),
         keycloak_realm=os.environ.get("CTI_KEYCLOAK_REALM", "cti-chain"),
+        vault=store,
     )

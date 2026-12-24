@@ -21,3 +21,6 @@ network/genesis.json
 network/ipfs/swarm.key
 agent/data/
 contracts/deployments/
+
+# Coffre à clés
+network/vault/keys.json

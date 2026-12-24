@@ -29,6 +29,7 @@ import sys
 
 import httpx
 
+from . import vault
 from .auth import PROFILES, UserStore
 from .config import DEFAULT_PORTS, ROOT, data_root, gateway_url, joined_roles, load_accounts, load_settings
 from .gateway import GATEWAY_PORT, serve_gateway
@@ -140,10 +141,12 @@ def connect(address: str) -> None:
 
 
 def serve_all() -> None:
+    if vault.enabled(data_root()):  # un message clair ici plutôt que dans chaque agent
+        vault.Vault(json.loads((data_root() / "vault.json").read_text(encoding="utf-8"))["url"], "", "", "").check_open()
     procs = []
     for role in ([] if gateway_url() else ["admin"] + ORGS) + joined_roles():
         procs.append(subprocess.Popen([sys.executable, "-m", "ctiagent", "serve", "--role", role]))
-        print(f"  agent {role:<9} -> http://127.0.0.1:{load_settings(role).port}")
+        print(f"  agent {role:<9} -> http://127.0.0.1:{load_settings(role, secrets=False).port}")
     # Service d'inscription : formulaire « Rejoindre le consortium » du dashboard
     procs.append(subprocess.Popen([sys.executable, "-m", "ctiagent", "welcome"]))
     print(f"  inscription     -> http://127.0.0.1:{WELCOME_PORT}")
@@ -196,6 +199,13 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("demo-users")
     args = ap.parse_args(argv)
 
+    try:
+        run(args)
+    except vault.VaultError as e:
+        raise SystemExit(f"  {e}") from None
+
+
+def run(args) -> None:
     if args.cmd == "onboard":
         onboard()
     elif args.cmd == "join":
@@ -213,7 +223,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "status":
         print(json.dumps(Agent(load_settings(args.role)).profile(), indent=2, ensure_ascii=False))
     elif args.cmd == "user":
-        store = UserStore(load_settings(args.role).data_dir)
+        store = UserStore(load_settings(args.role, secrets=False).data_dir)
         if args.ucmd == "add":
             try:
                 store.add(args.login, args.profile, read_password())
