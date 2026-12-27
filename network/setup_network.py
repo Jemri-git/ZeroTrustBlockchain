@@ -69,7 +69,7 @@ def main() -> None:
                 "londonBlock": 0,
                 "zeroBaseFee": True,
                 "contractSizeLimit": 2147483647,
-                "qbft": {"blockperiodseconds": 10, "epochlength": 30000, "requesttimeoutseconds": 20},
+                "qbft": {"blockperiodseconds": 2, "epochlength": 30000, "requesttimeoutseconds": 4},
             },
             "nonce": "0x0",
             "timestamp": "0x58ee40ba",

@@ -400,7 +400,7 @@ cd contracts; npx hardhat run scripts/benchmark-besu.js --network besu
 
 Le script déploie sa propre instance des contrats, sans toucher à la démo. Il envoie des publications (`submitIntel`) signées à l'avance, à rythme fixe, réparties sur les 4 nœuds. Les métriques reprennent celles de Hyperledger Caliper, sans utiliser l'outil lui-même. Résultats dans `results/besu-benchmark.json`.
 
-Conditions : 4 validateurs QBFT dans Docker sur un seul PC Windows, un bloc toutes les 2 s (réglage des mesures ; 10 s depuis le 27 décembre 2026), 15 s d'envoi par palier.
+Conditions : 4 validateurs QBFT dans Docker sur un seul PC Windows, un bloc toutes les 2 s, 15 s d'envoi par palier.
 
 | Envoyé | Confirmé | Succès | Latence moyenne | p95 | Max |
 |---|---|---|---|---|---|
