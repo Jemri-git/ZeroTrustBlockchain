@@ -491,8 +491,9 @@ class Agent:
         cid = self.ipfs.add(package)
         dedup = crypto.dedup_key(self.s.consortium_key, [i.normalized() for i in clean.kept])
 
-        # Horodatage d'observation strictement inférieur au bloc (contrainte du contrat)
-        observed_ts = min(int(observed_at.timestamp()), int(time.time()) - 5)
+        # Le contrat refuse une observation postérieure au bloc, et la simulation de la transaction
+        # utilise l'heure du dernier bloc : l'horloge du PC peut avoir plusieurs secondes d'avance sur lui.
+        observed_ts = min(int(observed_at.timestamp()), self.chain.w3.eth.get_block("latest")["timestamp"])
         # La clé est enregistrée AVANT l'envoi : si l'agent s'arrête ensuite, la publication reste lisible.
         pending = self._pending(cipher_hash)
         self._update_keys({pending: key.hex()})

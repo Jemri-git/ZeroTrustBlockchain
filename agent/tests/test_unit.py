@@ -230,6 +230,7 @@ def test_package_key_survives_a_stop_during_publication(tmp_path):
     class FakeChain:
         c = {"registry": SimpleNamespace(functions=SimpleNamespace(
             submitIntel=lambda cid, h, *a: sent.update(hash=h)))}
+        w3 = SimpleNamespace(eth=SimpleNamespace(get_block=lambda _: {"timestamp": 1_700_000_000}))
         error = KeyboardInterrupt  # arrêt brutal pendant l'attente de la confirmation
         producer = me
 
