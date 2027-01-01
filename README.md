@@ -23,7 +23,7 @@ Dashboard React (ethers.js)  ──►  Agent CTI de l'organisation (Python / Fa
 | Dossier | Contenu |
 |---|---|
 | `contracts/` | Contrats Solidity, tests Hardhat, script de déploiement |
-| `network/` | Génération et `docker-compose` du réseau Besu QBFT + IPFS ; `network/misp/` : deux instances MISP facultatives |
+| `network/` | Génération et `docker-compose` du réseau Besu QBFT + IPFS ; `network/misp/` : deux instances MISP facultatives ; `network/blockscout/` : explorateur de blocs facultatif |
 | `agent/` | Agent CTI Python : cryptographie, STIX, IPFS, Web3, API locale, CLI, tests |
 | `dashboard/` | Interface React (Vite) |
 
@@ -88,6 +88,20 @@ Pour repartir de zéro :
 2. `python network\setup_network.py --force`
 3. Supprimer `agent\data`.
 4. Reprendre à l'étape 3.
+
+### Explorateur de blocs Blockscout (facultatif)
+
+Blockscout affiche les blocs, leur validateur, les transactions et les fonctions appelées sur nos contrats : http://127.0.0.1:8095. À installer après le déploiement des contrats :
+
+```powershell
+agent\.venv\Scripts\python network\blockscout\setup_blockscout.py
+```
+
+- Le script crée les mots de passe (`network\blockscout\.env`, hors dépôt), démarre les conteneurs, attend l'indexation et fait reconnaître les six contrats. Il peut être relancé sans risque.
+- Il lit la blockchain par le nœud de la Banque et n'envoie aucune transaction. Prévoir environ 1 Go de mémoire.
+- Il n'affiche ni les appels internes entre contrats (l'API TRACE de Besu n'est pas activée), ni le contenu des renseignements, qui sont chiffrés hors chaîne.
+- Publicités et services en ligne de Blockscout sont désactivés. L'interface charge ses polices depuis Google Fonts, et le compilateur Solidity est téléchargé à l'installation.
+- Arrêter : `docker compose -f network\blockscout\docker-compose.yml stop`. Si le réseau est régénéré, supprimer aussi les données de l'explorateur avec `down -v` avant de relancer le script.
 
 ### Coffre à clés Vault (facultatif)
 

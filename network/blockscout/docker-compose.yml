@@ -1,0 +1,133 @@
+# Explorateur de blocs Blockscout : http://127.0.0.1:8095
+# Facultatif : CTI-Chain fonctionne sans lui. À lancer avec : python network/blockscout/setup_blockscout.py
+#
+# Version allégée pour tenir sur un PC : seulement la base, l'indexeur, l'interface et un proxy.
+# Il lit la blockchain par le nœud Besu de la Banque et n'envoie aucune transaction.
+# Publicités, cours des monnaies et services en ligne de Blockscout sont désactivés ; seul le
+# compilateur Solidity est téléchargé, pendant l'installation.
+
+name: cti-blockscout
+
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: cti-blockscout-db
+    restart: unless-stopped
+    mem_limit: 400m
+    shm_size: 128m
+    environment:
+      POSTGRES_DB: blockscout
+      POSTGRES_USER: blockscout
+      POSTGRES_PASSWORD: ${BLOCKSCOUT_DB_PASSWORD:?lancer network/blockscout/setup_blockscout.py}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blockscout -d blockscout"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    image: ghcr.io/blockscout/blockscout:9.0.2
+    container_name: cti-blockscout-backend
+    restart: unless-stopped
+    mem_limit: 1200m
+    depends_on:
+      db: { condition: service_healthy }
+    command: sh -c "bin/blockscout eval \"Elixir.Explorer.ReleaseTasks.create_and_migrate()\" && bin/blockscout start"
+    networks: [default, cti]
+    environment:
+      DATABASE_URL: postgresql://blockscout:${BLOCKSCOUT_DB_PASSWORD}@db:5432/blockscout
+      SECRET_KEY_BASE: ${BLOCKSCOUT_SECRET_KEY}
+      ECTO_USE_SSL: "false"
+      PORT: "4000"
+      POOL_SIZE: "20"
+      POOL_SIZE_API: "10"
+      CHAIN_ID: "1337"
+      COIN: ETH
+      COIN_NAME: ETH
+      ETHEREUM_JSONRPC_VARIANT: besu
+      ETHEREUM_JSONRPC_TRANSPORT: http
+      ETHEREUM_JSONRPC_HTTP_URL: http://cti-besu-bank:8545/
+      ETHEREUM_JSONRPC_WS_URL: ws://cti-besu-bank:8546/
+      ETHEREUM_JSONRPC_TRACE_URL: http://cti-besu-bank:8545/
+      # Nos nœuds n'exposent pas l'API TRACE : pas d'appels internes ni de récompenses de bloc
+      ETHEREUM_JSONRPC_DISABLE_ARCHIVE_BALANCES: "true"
+      INDEXER_DISABLE_INTERNAL_TRANSACTIONS_FETCHER: "true"
+      INDEXER_DISABLE_BLOCK_REWARD_FETCHER: "true"
+      INDEXER_DISABLE_PENDING_TRANSACTIONS_FETCHER: "true"
+      INDEXER_CATCHUP_BLOCKS_BATCH_SIZE: "20"
+      INDEXER_CATCHUP_BLOCKS_CONCURRENCY: "4"
+      # Rien n'est envoyé à des services extérieurs
+      DISABLE_MARKET: "true"
+      SOURCIFY_INTEGRATION_ENABLED: "false"
+      MICROSERVICE_SC_VERIFIER_ENABLED: "true"      # service local ci-dessous, pas celui de Blockscout
+      MICROSERVICE_SC_VERIFIER_TYPE: sc_verifier
+      MICROSERVICE_SC_VERIFIER_URL: http://verifier:8050/
+      MICROSERVICE_SIG_PROVIDER_ENABLED: "false"
+      ACCOUNT_ENABLED: "false"
+      ADMIN_PANEL_ENABLED: "false"
+      API_RATE_LIMIT_DISABLED: "true"
+      DISABLE_FILE_LOGGING: "true"
+
+  # Recompile les contrats pour reconnaître leur code. Démarré par setup_blockscout.py, puis arrêté.
+  verifier:
+    image: ghcr.io/blockscout/smart-contract-verifier:v1.12.0
+    container_name: cti-blockscout-verifier
+    profiles: [verification]
+    mem_limit: 600m
+    environment:
+      # « native » : le compilateur tourne dans ce conteneur, qui n'a aucun port ouvert et ne compile que nos contrats
+      SMART_CONTRACT_VERIFIER__COMPILERS__EXECUTION__TYPE: native
+      SMART_CONTRACT_VERIFIER__VYPER__ENABLED: "false"
+      SMART_CONTRACT_VERIFIER__SOURCIFY__ENABLED: "false"
+      SMART_CONTRACT_VERIFIER__ZKSYNC_SOLIDITY__ENABLED: "false"
+
+  frontend:
+    image: ghcr.io/blockscout/frontend:v2.3.5
+    container_name: cti-blockscout-frontend
+    restart: unless-stopped
+    mem_limit: 600m
+    environment:
+      NEXT_PUBLIC_APP_PROTOCOL: http
+      NEXT_PUBLIC_APP_HOST: 127.0.0.1
+      NEXT_PUBLIC_APP_PORT: "8095"
+      NEXT_PUBLIC_API_PROTOCOL: http
+      NEXT_PUBLIC_API_HOST: 127.0.0.1
+      NEXT_PUBLIC_API_PORT: "8095"
+      NEXT_PUBLIC_API_BASE_PATH: /
+      NEXT_PUBLIC_API_WEBSOCKET_PROTOCOL: ws
+      NEXT_PUBLIC_NETWORK_NAME: CTI-Chain
+      NEXT_PUBLIC_NETWORK_SHORT_NAME: CTI-Chain
+      NEXT_PUBLIC_NETWORK_ID: "1337"
+      NEXT_PUBLIC_NETWORK_CURRENCY_NAME: ETH
+      NEXT_PUBLIC_NETWORK_CURRENCY_SYMBOL: ETH
+      NEXT_PUBLIC_NETWORK_CURRENCY_DECIMALS: "18"
+      NEXT_PUBLIC_NETWORK_VERIFICATION_TYPE: validation
+      NEXT_PUBLIC_IS_TESTNET: "true"
+      NEXT_PUBLIC_HOMEPAGE_CHARTS: "['daily_txs']"
+      NEXT_PUBLIC_HOMEPAGE_STATS: "['total_blocks','average_block_time','total_txs','wallet_addresses']"
+      NEXT_PUBLIC_COLOR_THEME_DEFAULT: light
+      NEXT_PUBLIC_VIEWS_BLOCK_HIDDEN_FIELDS: "['burnt_fees','total_reward','nonce']"
+      NEXT_PUBLIC_HIDE_INDEXING_ALERT_INT_TXS: "true"
+      NEXT_PUBLIC_PROMOTE_BLOCKSCOUT_IN_TITLE: "false"
+      NEXT_PUBLIC_GAS_TRACKER_ENABLED: "false"
+      NEXT_PUBLIC_AD_BANNER_PROVIDER: none
+      NEXT_PUBLIC_AD_TEXT_PROVIDER: none
+      NEXT_PUBLIC_WEB3_WALLETS: none
+
+  proxy:
+    image: nginx:1.29-alpine
+    container_name: cti-blockscout-web
+    restart: unless-stopped
+    mem_limit: 64m
+    depends_on: [backend, frontend]
+    volumes: [./nginx.conf:/etc/nginx/conf.d/default.conf:ro]
+    ports: ["127.0.0.1:8095:80"]
+
+volumes:
+  db:
+
+networks:
+  cti:
+    external: true
+    name: network_cti
