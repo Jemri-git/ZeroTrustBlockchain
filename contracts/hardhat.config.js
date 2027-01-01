@@ -4,7 +4,7 @@ require("@nomicfoundation/hardhat-toolbox");
 // Ce sont des clés de laboratoire publiques : ne jamais les utiliser ailleurs.
 let besuAccounts = [];
 try {
-  besuAccounts = require("../network/accounts.json").map((a) => a.privateKey);
+  besuAccounts = require("../network/accounts.json").map((a) => a.privateKey).filter(Boolean); // vide si les clés sont dans Vault
 } catch (_) {
   // fichier absent tant que le réseau n'a pas été généré
 }

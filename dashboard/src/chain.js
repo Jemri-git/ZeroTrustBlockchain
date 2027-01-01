@@ -3,13 +3,15 @@ import { ethers } from "ethers";
 import deployment from "../../contracts/deployments/besu.json";
 import { directory } from "./api.js";
 
-const RPC_URL = "http://127.0.0.1:8545";
+// La chaîne est lue par l'agent de l'organisation connectée, donc par son propre nœud Besu.
+let agentPort;
 let provider;
 let contracts;
 
-function init() {
-  if (!provider) {
-    provider = new ethers.JsonRpcProvider(RPC_URL, deployment.chainId, { staticNetwork: true });
+function init(port) {
+  if (!provider || port !== agentPort) {
+    agentPort = port;
+    provider = new ethers.JsonRpcProvider(`http://127.0.0.1:${port}/rpc`, deployment.chainId, { staticNetwork: true });
     contracts = Object.fromEntries(
       Object.entries(deployment.contracts).map(([k, v]) => [k, new ethers.Contract(v.address, v.abi, provider)])
     );
@@ -23,7 +25,7 @@ const STATUS_FR = ["Aucun", "En attente", "Actif", "Suspendu", "Refusé", "Vote 
 // Sans annuaire, on affiche un nom court tiré de l'identifiant opaque.
 async function namesOf(c, members) {
   let dir = [];
-  try { dir = await directory(); } catch { /* annuaire hors ligne */ }
+  try { dir = await directory(agentPort); } catch { /* annuaire hors ligne */ }
   const byAccount = Object.fromEntries(dir.map((e) => [e.account, e.name]));
   const names = {};
   await Promise.all(members.map(async (a) => {
@@ -33,8 +35,8 @@ async function namesOf(c, members) {
 }
 
 /** Classement des membres : réputation, contributions et solde de tokens. */
-export async function consortiumView() {
-  const { provider, contracts: c } = init();
+export async function consortiumView(port) {
+  const { provider, contracts: c } = init(port);
   const members = await c.participants.members();
   const names = await namesOf(c, members);
   const rows = await Promise.all(
@@ -62,8 +64,8 @@ export async function consortiumView() {
 }
 
 /** Derniers événements du registre (journal d'audit public). */
-export async function recentEvents(limit = 15) {
-  const { provider, contracts: c } = init();
+export async function recentEvents(port, limit = 15) {
+  const { provider, contracts: c } = init(port);
   const latest = await provider.getBlockNumber();
   const from = Math.max(0, latest - 4900); // limite Besu : 5 000 blocs par requête
   const names = await namesOf(c, [...(await c.participants.members())]);

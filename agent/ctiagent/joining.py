@@ -26,7 +26,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .auth import UserStore
-from .config import DEFAULT_IPFS, DEFAULT_PORTS, DEFAULT_RPC, ROOT, data_root, joined_roles, load_accounts, load_settings
+from . import vault
+from .config import DEFAULT_IPFS, DEFAULT_PORTS, DEFAULT_RPC, ROOT, auth_mode, data_root, gateway_url, joined_roles, load_accounts, load_settings
 from .service import Agent
 
 log = logging.getLogger("ctiagent")
@@ -44,7 +45,7 @@ def _plain(text: str) -> str:
 
 
 def used_ports(except_role: str | None = None) -> set[int]:
-    return {load_settings(r).port for r in joined_roles() if r != except_role} | set(DEFAULT_PORTS.values())
+    return {load_settings(r, secrets=False).port for r in joined_roles() if r != except_role} | set(DEFAULT_PORTS.values())
 
 
 def register(role: str, name: str, contact: str, port: int, rpc_url: str | None = None) -> tuple[Agent, dict]:
@@ -62,12 +63,21 @@ def register(role: str, name: str, contact: str, port: int, rpc_url: str | None 
     if not acct_file.exists():
         acct_file.parent.mkdir(parents=True, exist_ok=True)
         acct = Account.create()
+        gateway = gateway_url()
+        entry = f"{gateway}/rpc" if gateway else DEFAULT_RPC["bank"]
+        ipfs = f"http://127.0.0.1:{port - 3000}" if gateway else DEFAULT_IPFS["bank"]  # celui du kit
+        secret = {"privateKey": "0x" + acct.key.hex().removeprefix("0x")}
+        if vault.enabled(data_root()):  # la clé ne passe jamais par un fichier
+            vault.grant_new(data_root(), role)
+            vault.open_for(data_root(), role).write("account", {"address": acct.address, **secret})
+            secret = {}
         acct_file.write_text(json.dumps({
-            "role": role, "name": name, "address": acct.address, "privateKey": "0x" + acct.key.hex().removeprefix("0x"),
-            "port": port, "rpcUrl": rpc_url or DEFAULT_RPC["bank"], "ipfsUrl": DEFAULT_IPFS["bank"],
+            "role": role, "name": name, "address": acct.address, **secret,
+            "port": port, "rpcUrl": rpc_url or entry, "ipfsUrl": ipfs,
         }, indent=2, ensure_ascii=False), encoding="utf-8")
     agent = Agent(load_settings(role))
-    dossier, signature = agent.request_membership(contact, f"http://127.0.0.1:{port}")
+    dossier, signature = agent.request_membership(
+        contact, None if agent.s.remote else f"http://127.0.0.1:{port}")  # agent joignable de sa machine seulement
     return agent, {"dossier": dossier, "signature": signature}
 
 
@@ -91,7 +101,7 @@ class Users:
 
     def __init__(self, role: str, name: str):
         self.role, self.name = role, name
-        self.local = load_settings("admin").auth_mode == "local"
+        self.local = auth_mode() == "local"
         self.kc = None if self.local else _keycloak_admin()
 
     def create(self, login: str, password: str) -> None:
@@ -152,7 +162,13 @@ def create_welcome_app(spawn=None) -> FastAPI:
     def agents():
         """Agents des organisations inscrites, même en attente : sert à orienter l'utilisateur
         vers son agent après la connexion. Les noms ne sont pas diffusés."""
-        return [{"port": load_settings(r).port} for r in joined_roles()]
+        return [{"port": load_settings(r, secrets=False).port} for r in joined_roles()]
+
+    @app.get("/mode")
+    def mode():
+        """Consortium sur une autre machine : cette machine ne sert qu'une organisation, ouverte directement."""
+        roles = joined_roles() if gateway_url() else []
+        return {"remote": gateway_url() is not None, "port": load_settings(roles[0], secrets=False).port if roles else None}
 
     @app.post("/join", status_code=201)
     def join(body: JoinIn):
@@ -160,19 +176,25 @@ def create_welcome_app(spawn=None) -> FastAPI:
         role = _plain(name)[:31].strip("-")
         if not ROLE_RE.fullmatch(role):
             raise HTTPException(400, "le nom doit commencer par une lettre et contenir au moins deux caractères")
+        if gateway_url() and joined_roles():
+            raise HTTPException(409, "une organisation est déjà inscrite sur cette machine")
         with lock:  # une inscription à la fois : identifiant et port sont réservés ici
             now = time.time()
             recent[:] = [t for t in recent if now - t < WINDOW]
             if len(recent) >= MAX_REQUESTS:
                 raise HTTPException(429, "trop de demandes récentes : réessayez dans quelques minutes")
             taken = {a["role"] for a in load_accounts()} | set(joined_roles())
-            names = {_plain(a["name"]) for a in load_accounts()} | {_plain(load_settings(r).name) for r in joined_roles()}
+            names = {_plain(a["name"]) for a in load_accounts()} | {_plain(load_settings(r, secrets=False).name) for r in joined_roles()}
             if role in taken or _plain(name) in names:
                 raise HTTPException(409, "une organisation porte déjà ce nom")
             try:
-                httpx.get(f"{load_settings('admin').coordinator_url}/directory", timeout=20).raise_for_status()
-            except httpx.HTTPError:
+                coordinator = gateway_url() or load_settings("admin", secrets=False).coordinator_url
+                r = httpx.get(f"{coordinator}/directory", timeout=20).raise_for_status()
+                members = {_plain(e["name"]) for e in r.json()}
+            except (httpx.HTTPError, ValueError):
                 raise HTTPException(503, "l'agent du coordinateur est injoignable : réessayez plus tard") from None
+            if _plain(name) in members:
+                raise HTTPException(409, "une organisation porte déjà ce nom")
             busy = used_ports()
             port = next((p for p in range(FIRST_PORT, LAST_PORT) if p not in busy and _is_free(p)), None)
             if port is None:

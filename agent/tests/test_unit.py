@@ -91,30 +91,6 @@ def test_bundle_roundtrip_and_exports():
     assert "185.220.101.4:cti-chain-1-ipv4" in cdb and "http://" not in cdb
 
 
-def test_urlhaus_requires_auth_key():
-    import pytest
-    from ctiagent.sources import FeedError, from_feed
-
-    with pytest.raises(FeedError, match="CTI_ABUSECH_KEY"):
-        from_feed("urlhaus", auth_key=None)
-
-
-def test_urlhaus_csv_parsing():
-    from ctiagent.sources import parse_urlhaus_csv
-
-    sample = (
-        "################################################################\n"
-        "# abuse.ch URLhaus Database Dump (CSV - recent URLs only)      #\n"
-        "# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n"
-        '"3401","2026-12-16 18:00:01","http://198.51.100.7/bins/x86","online","2026-12-16 18:00:01",'
-        '"malware_download","elf,mirai","https://urlhaus.abuse.ch/url/3401/","r1"\n'
-        '"3400","2026-12-16 17:59:12","https://dl.example-bad.com/a,b.exe","offline","","malware_download",'
-        '"exe","https://urlhaus.abuse.ch/url/3400/","r2"\n'
-    )
-    assert parse_urlhaus_csv(sample, 10) == ["http://198.51.100.7/bins/x86", "https://dl.example-bad.com/a,b.exe"]
-    assert parse_urlhaus_csv(sample, 1) == ["http://198.51.100.7/bins/x86"]
-
-
 def test_membership_dossier_hash_and_signature():
     from eth_account import Account
 
@@ -230,6 +206,7 @@ def test_package_key_survives_a_stop_during_publication(tmp_path):
     class FakeChain:
         c = {"registry": SimpleNamespace(functions=SimpleNamespace(
             submitIntel=lambda cid, h, *a: sent.update(hash=h)))}
+        w3 = SimpleNamespace(eth=SimpleNamespace(get_block=lambda _: {"timestamp": 1_700_000_000}))
         error = KeyboardInterrupt  # arrêt brutal pendant l'attente de la confirmation
         producer = me
 
@@ -356,7 +333,8 @@ def _node_agent(tmp_path, account, members, role="atlas"):
     data.mkdir()
     a = Agent.__new__(Agent)
     a.s = SimpleNamespace(role=role, name=role, address=account.address, private_key=account.key, data_dir=data,
-                          rpc_url="http://127.0.0.1:1", ipfs_url="http://127.0.0.1:2", port=8108)
+                          rpc_url="http://127.0.0.1:1", ipfs_url="http://127.0.0.1:2", port=8108, remote=False,
+                          coordinator_url="http://100.64.0.7:8098", consortium_key=b"\x11" * 32, vault=None)
     a._is_coord = role == "admin"
     a.participant = lambda acc=None: {"status": "Active" if acc in members else "Pending"}
     a.names = lambda: {m: "Membre" for m in members}
@@ -446,6 +424,39 @@ def test_hosting_needs_the_host_agreement(tmp_path):
         newcomer.nodes.receive_request(*_signed(stranger, "demande d'hébergement", host=guest.address))
 
 
+def test_gateway_only_lets_agent_exchanges_through(tmp_path, monkeypatch):
+    """Depuis une autre machine : ni administration, ni connexion, ni méthode Besu sensible."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from ctiagent import gateway
+
+    (tmp_path / "accounts.json").write_text(json.dumps([{"role": "admin", "name": "C", "address": "0x0", "privateKey": "SECRET"}]))
+    (tmp_path / "consortium.key").write_text("00" * 32)
+    (tmp_path / "besu.json").write_text('{"contracts": {}}')
+    for k, v in {"CTI_ACCOUNTS": "accounts.json", "CTI_CONSORTIUM_KEY_FILE": "consortium.key",
+                 "CTI_DEPLOYMENT": "besu.json", "CTI_DATA_DIR": "data"}.items():
+        monkeypatch.setenv(k, str(tmp_path / v))
+    monkeypatch.setenv("CTI_COORDINATOR_URL", "http://127.0.0.1:9")  # personne n'y répond : 503 = relayé
+    monkeypatch.setenv("CTI_RPC_URL", "http://127.0.0.1:9")
+    web = TestClient(gateway.create_gateway())
+
+    assert web.get("/consortium").json() == {"contracts": {}}
+    assert web.get("/directory").status_code == 503
+    assert web.post("/organizations", json={}).status_code == 503
+    for method, path in [("GET", "/organizations"), ("POST", "/auth/login"), ("GET", "/status"), ("POST", "/intel"),
+                         ("POST", "/hosting/requests"), ("GET", "/docs"), ("POST", "/organizations/../auth/login"),
+                         ("POST", "//organizations"), ("GET", "/auth/config")]:
+        assert web.request(method, path, json={}).status_code == 404, path
+    call = lambda m: {"jsonrpc": "2.0", "id": 1, "method": m, "params": []}  # noqa: E731
+    assert web.post("/rpc", json=call("eth_blockNumber")).status_code == 503
+    for body in (call("admin_addPeer"), call("qbft_proposeValidatorVote"), [call("eth_call"), call("admin_peers")], {}, 3):
+        assert web.post("/rpc", json=body).status_code == 403, body
+    assert web.post("/rpc", json=[]).status_code == 400
+    assert web.post("/organizations", content=b"x" * 300_000).status_code == 413
+
+
 def test_connection_kit_is_complete_and_for_members_only(tmp_path, monkeypatch):
     import io
     import zipfile
@@ -480,5 +491,77 @@ def test_connection_kit_is_complete_and_for_members_only(tmp_path, monkeypatch):
     assert "enode://aa@172.28.0.11:30303,enode://bb@172.28.0.14:30303" in files["docker-compose.yml"]
     assert "127.0.0.1:8608:8545" in files["docker-compose.yml"] and "{" not in files["LISEZMOI.md"]
     assert all("\r" not in t for t in files.values())
+
+    # Organisation sur une autre machine : mêmes nœuds, joints par l'adresse Tailscale du consortium
+    member.s.remote = True
+    z = zipfile.ZipFile(io.BytesIO(member.nodes.kit()))
+    files = {n.split("/")[1]: z.read(n).decode() for n in z.namelist()}
+    assert json.loads(files["static-nodes.json"]) == ["enode://aa@100.64.0.7:30303", "enode://bb@100.64.0.7:30333"]
+    assert "/ip4/100.64.0.7/tcp/4001" in files["ipfs-init.sh"]
+    assert not any("172.28" in t or "network_cti" in t for t in files.values())
     with pytest.raises(PermissionError):
         call(None, "", "kit de connexion", key=stranger.key).json()
+
+
+def test_keys_stay_in_the_vault(tmp_path, monkeypatch):
+    """Avec un coffre : aucune clé lue ni écrite dans un fichier, et aucun repli s'il est verrouillé."""
+    import httpx
+
+    from ctiagent import vault
+    from ctiagent.config import load_settings
+    from ctiagent.service import Agent
+
+    secrets, state = {"bank/account": [{"privateKey": "0x" + "2" * 64}]}, {"sealed": False, "logins": 0}
+
+    def server(req: httpx.Request) -> httpx.Response:
+        if state["sealed"]:
+            return httpx.Response(503, json={"errors": ["Vault is sealed"]})
+        if req.url.path == "/v1/auth/approle/login":
+            state["logins"] += 1
+            return httpx.Response(200, json={"auth": {"client_token": f"t{state['logins']}"}})
+        if req.headers["X-Vault-Token"] != f"t{state['logins']}" or not req.url.path.startswith("/v1/cti/data/orgs/bank/"):
+            return httpx.Response(403, json={})
+        versions = secrets.setdefault(req.url.path.removeprefix("/v1/cti/data/orgs/"), [])
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": {"data": versions[-1], "metadata": {"version": len(versions)}}}) \
+                if versions else httpx.Response(404, json={"errors": []})
+        body = json.loads(req.content)
+        if body["options"]["cas"] != len(versions):
+            return httpx.Response(400, json={"errors": ["check-and-set parameter did not match"]})
+        versions.append(body["data"])
+        return httpx.Response(200, json={})
+
+    client = httpx.Client
+    monkeypatch.setattr(vault.httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(server), **kw))
+    data = tmp_path / "data"
+    vault.write_private(data / "vault.json", {"url": "http://coffre"})
+    vault.write_private(data / "bank" / "vault.json", {"entry": "approle", "roleId": "bank", "secretId": vault.protect("s")})
+    (tmp_path / "accounts.json").write_text(json.dumps([
+        {"role": r, "name": r, "address": "0x0", "privateKey": "0x" + "1" * 64} for r in ("bank", "cert")]))
+    monkeypatch.setenv("CTI_ACCOUNTS", str(tmp_path / "accounts.json"))
+    monkeypatch.setenv("CTI_DATA_DIR", str(data))
+
+    s = load_settings("bank")
+    assert s.private_key == "0x" + "2" * 64  # celle du coffre, pas celle du fichier
+    a = Agent.__new__(Agent)
+    a.s, a._vault, a._keys_file = s, s.vault, s.data_dir / "package_keys-aa.json"
+    a._keys = a._read_keys()
+    key = a._load_or_create_enc_key()
+    assert crypto.public_key_bytes(a._load_or_create_enc_key()) == crypto.public_key_bytes(key)
+    a._update_keys({"pending:ff": "00"})
+    s.vault.update("package_keys-aa", lambda cur: {**cur, "9": "99"})  # autre processus
+    state["logins"] += 1                                               # jeton expiré
+    a._save_package_key(1, b"\x01", "pending:ff")
+    assert secrets["bank/package_keys-aa"][-1] == {"1": "01", "9": "99"}
+    assert [p.name for p in s.data_dir.iterdir()] == ["vault.json"]
+
+    with pytest.raises(vault.VaultError, match="refuse"):
+        s.vault.call("GET", "cti/data/orgs/cert/account")
+    with pytest.raises(vault.VaultError, match="pas dans le coffre"):
+        load_settings("cert")
+    assert load_settings("cert", secrets=False).private_key == ""
+    state["sealed"] = True
+    with pytest.raises(vault.VaultError, match="verrouillé"):
+        load_settings("bank")
+    with pytest.raises(vault.VaultError, match="verrouillé"):
+        a._update_keys({"2": "02"})

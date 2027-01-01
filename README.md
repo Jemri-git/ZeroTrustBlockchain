@@ -23,7 +23,7 @@ Dashboard React (ethers.js)  ──►  Agent CTI de l'organisation (Python / Fa
 | Dossier | Contenu |
 |---|---|
 | `contracts/` | Contrats Solidity, tests Hardhat, script de déploiement |
-| `network/` | Génération et `docker-compose` du réseau Besu QBFT + IPFS ; `network/misp/` : deux instances MISP facultatives |
+| `network/` | Génération et `docker-compose` du réseau Besu QBFT + IPFS ; `network/misp/` : deux instances MISP facultatives ; `network/blockscout/` : explorateur de blocs facultatif |
 | `agent/` | Agent CTI Python : cryptographie, STIX, IPFS, Web3, API locale, CLI, tests |
 | `dashboard/` | Interface React (Vite) |
 
@@ -64,17 +64,6 @@ cd agent
 cd dashboard; npm install; npm run dev
 ```
 
-### Flux abuse.ch (facultatif)
-
-- **URLhaus** exige depuis le 21/10/2026 une Auth-Key abuse.ch gratuite, à créer sur https://auth.abuse.ch/. Définissez-la avant de lancer les agents, sinon le bouton « Importer URLhaus » affiche un message d'explication :
-
-  ```powershell
-  $env:CTI_ABUSECH_KEY = "votre-cle"
-  ```
-
-  La clé figure dans l'URL d'export d'abuse.ch : l'agent ne journalise donc pas les URL de ses requêtes HTTP, et ses messages d'erreur ne la reprennent jamais.
-- **Feodo Tracker** n'exige pas de clé, mais abuse.ch indique que ce jeu de données est actuellement presque vide (une seule IP, non mise à jour depuis mars 2026).
-
 ### MISP (facultatif)
 
 Deux instances MISP indépendantes, une pour la Banque et une pour l'Hôpital. Les autres organisations n'en ont pas : leurs boutons MISP sont masqués.
@@ -100,6 +89,45 @@ Pour repartir de zéro :
 3. Supprimer `agent\data`.
 4. Reprendre à l'étape 3.
 
+### Explorateur de blocs Blockscout (facultatif)
+
+Blockscout affiche les blocs, leur validateur, les transactions et les fonctions appelées sur nos contrats : http://127.0.0.1:8095. À installer après le déploiement des contrats :
+
+```powershell
+agent\.venv\Scripts\python network\blockscout\setup_blockscout.py
+```
+
+- Le script crée les mots de passe (`network\blockscout\.env`, hors dépôt), démarre les conteneurs, attend l'indexation et fait reconnaître les six contrats. Il peut être relancé sans risque.
+- Il lit la blockchain par le nœud de la Banque et n'envoie aucune transaction. Prévoir environ 1 Go de mémoire.
+- Il n'affiche ni les appels internes entre contrats (l'API TRACE de Besu n'est pas activée), ni le contenu des renseignements, qui sont chiffrés hors chaîne.
+- Publicités et services en ligne de Blockscout sont désactivés. L'interface charge ses polices depuis Google Fonts, et le compilateur Solidity est téléchargé à l'installation.
+- Arrêter : `docker compose -f network\blockscout\docker-compose.yml stop`. Si le réseau est régénéré, supprimer aussi les données de l'explorateur avec `down -v` avant de relancer le script.
+
+### Coffre à clés Vault (facultatif)
+
+Sans coffre, les clés des organisations sont dans des fichiers non chiffrés. [HashiCorp Vault](https://developer.hashicorp.com/vault/docs) les garde chiffrées, avec un accès par organisation et un journal des accès. Agents arrêtés, depuis la racine du projet :
+
+```powershell
+agent\.venv\Scripts\python network\vault\setup_vault.py installer   # démarre le coffre et y copie les clés
+agent\.venv\Scripts\python network\vault\setup_vault.py secours     # affiche la clé de déverrouillage, à noter hors du PC
+```
+
+**Après chaque redémarrage de Docker**, le coffre est verrouillé. À lancer avant `serve-all` :
+
+```powershell
+agent\.venv\Scripts\python network\vault\setup_vault.py ouvrir
+```
+
+- Le coffre contient la clé du compte blockchain, la clé de chiffrement, les clés des renseignements publiés, la clé commune et la clé d'API MISP de chaque organisation. Une organisation ne peut pas lire l'espace d'une autre.
+- Une organisation inscrite après l'installation a ses clés directement dans le coffre, jamais dans un fichier.
+- Si le coffre est verrouillé ou arrêté, les agents refusent de démarrer : ils ne reviennent pas aux fichiers.
+- Les fichiers d'origine ne sont pas supprimés par l'installation : tant qu'ils existent, ils restent lisibles en clair.
+- Si vous les retirez, gardez `accounts.json` et `account.json` sans leur champ `privateKey` : les agents y lisent les noms et les adresses. Le redéploiement des contrats sur Besu a besoin de ces clés dans `accounts.json`.
+- La clé de déverrouillage, le jeton d'administration (`network/vault/keys.json`) et les accès des agents (`agent/data/<role>/vault.json`) sont chiffrés par Windows (DPAPI) pour ce compte Windows. Un programme lancé par ce même compte peut donc encore les utiliser.
+- Pendant son travail, l'agent a la clé en mémoire. Le service d'inscription peut créer des accès aux organisations inscrites, mais pas aux fondateurs.
+- Ne lancez pas `docker compose down -v` dans `network/vault` : le volume contient les clés.
+- Restent dans des fichiers : les clés des validateurs (`network/nodes/`), `swarm.key` et les mots de passe de `network/.env` et `network/misp/.env`, lus directement par les conteneurs.
+
 ## Utilisateurs et profils
 
 L'identité des utilisateurs est gérée par **Keycloak** (realm `cti-chain`, http://127.0.0.1:8080). Le dashboard connecte l'utilisateur par OpenID Connect (code d'autorisation + PKCE), puis envoie son jeton d'accès à l'agent.
@@ -114,7 +142,7 @@ Le profil vient du rôle de realm de l'utilisateur :
 | Profil (rôle Keycloak) | Peut faire |
 |---|---|
 | lecteur | consulter le catalogue, lire et exporter les renseignements déjà accessibles |
-| analyste | + publier, importer des sources (abuse.ch, MISP), relire et voter, exporter vers MISP |
+| analyste | + publier, importer depuis MISP, relire et voter, exporter vers MISP |
 | responsable | + engager l'organisation : payer un accès en tokens CTI, retirer une publication ; voter sur les adhésions ; choisir les nœuds et répondre aux demandes d'hébergement ; sur l'agent du coordinateur, donner un avis sur les demandes et suspendre un membre |
 
 ```powershell
@@ -180,6 +208,35 @@ Le parcours suit le cahier des charges : demande, vérification par le coordinat
    - **Nœud d'un membre.** Il choisit un membre qui a ses propres nœuds. Un responsable de ce membre accepte ou refuse dans son onglet **Mon nœud**.
 6. **Vérification et activation.** L'agent contrôle les nœuds (voir ci-dessous), puis bascule dessus sans redémarrage. Avant cela, il refuse de publier et de demander un accès. Après une demande par `join`, relancez `serve-all` (ou `ctiagent serve --role acme`) pour démarrer l'agent.
 
+### Organisation sur une autre machine (Tailscale)
+
+Les deux machines doivent être dans le même réseau Tailscale. L'une héberge le consortium, l'autre une nouvelle organisation avec son agent, ses clés et ses nœuds.
+
+**Machine du consortium** (PowerShell, à la racine du projet) :
+
+```powershell
+docker compose -f network\docker-compose.yml up -d
+agent\.venv\Scripts\python network\vpn.py ouvrir    # « fermer » pour retirer les partages
+cd agent; .venv\Scripts\python -m ctiagent serve-all
+```
+
+**Machine de l'organisation**, après avoir cloné le projet et installé les dépendances :
+
+```powershell
+cd agent
+.venv\Scripts\python -m ctiagent connect --to 100.x.y.z    # adresse Tailscale du consortium
+.venv\Scripts\python -m ctiagent serve-all
+```
+
+Puis, dans un autre terminal, `cd dashboard; npm run dev`, et **Rejoindre le consortium** sur http://127.0.0.1:5173.
+
+- Seuls neuf ports sont partagés : la passerelle (8098) et les liaisons entre nœuds (Besu 30303 à 30333, IPFS 4001 à 4031). La passerelle refuse les routes d'administration, la connexion des utilisateurs et les méthodes Besu sensibles.
+- La clé privée de l'organisation est créée sur sa machine et n'en sort pas. Ne copiez jamais `network/accounts.json` ni `network/.env`.
+- Les utilisateurs de cette organisation sont gérés par son agent (mode local), et non par le Keycloak du consortium.
+- Le kit contient les adresses Tailscale des nœuds du consortium. La clé commune (`consortium.key`) est remise à l'organisation admise, à sa première publication.
+- L'hébergement par un membre n'est pas possible d'une machine à l'autre : il faut ses propres nœuds.
+- Les horloges doivent être à l'heure : une demande signée expire après 2 minutes.
+
 ### Vérification des nœuds
 
 | Contrôle | Besu | IPFS |
@@ -209,7 +266,7 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 
 ## Fonctionnement
 
-1. **Publication** : l'agent du producteur importe des IoC (saisie, flux abuse.ch ou événement MISP).
+1. **Publication** : l'agent du producteur importe des IoC (saisie ou événement MISP).
    - Il retire les IP et domaines internes et les doublons, puis produit un bundle STIX 2.1.
    - Il chiffre le bundle en AES-256-GCM et le dépose sur le nœud IPFS de son organisation.
    - Il appelle `CTIRegistry.submitIntel` avec seulement le CID, le SHA-256 du paquet chiffré, une empreinte HMAC de déduplication, le niveau TLP et le type.
@@ -237,7 +294,7 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 |---|---|---|
 | Contrats (Hardhat) | `cd contracts; npx hardhat test` | 48 tests |
 | Couverture des contrats | `npx hardhat coverage` | 94,7 % des lignes, 73 % des branches |
-| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 21 tests |
+| Agent, tests unitaires | `cd agent; .venv\Scripts\python -m pytest tests\test_unit.py` | 23 tests |
 | Agent, bout en bout sur Besu + IPFS (+ Keycloak) | `.venv\Scripts\python -m pytest tests\test_integration.py` | 9 tests (ignorés si le réseau est arrêté) |
 | Parcours d'adhésion | manuel, voir ci-dessous | |
 
@@ -392,7 +449,7 @@ Médiane sur 5 répétitions. Résultats dans `results/agent-pipeline.json`.
   - Import depuis MISP : seuls les attributs `to_ids` sont repris. Un événement ou un attribut limité à l'organisation n'est jamais partagé. Le TLP proposé est le plus restrictif de ceux trouvés.
   - Import vers MISP : l'événement porte le TLP, l'étiquette `cti-chain` et un attribut d'origine (numéro, producteur, registre, empreinte). Il reste limité à l'organisation, donc il ne repart pas vers le consortium.
   - L'UUID de l'événement est calculé à partir du registre et du numéro du renseignement : un second import retrouve l'événement au lieu de créer un doublon.
-  - L'agent utilise un compte MISP dédié, sans droits d'administration. Sa clé d'API est dans `network/misp/agents.json`, hors dépôt.
+  - L'agent utilise un compte MISP dédié, sans droits d'administration. Sa clé d'API est dans `network/misp/agents.json`, hors dépôt, ou dans le coffre.
 - **Un nœud IPFS privé par organisation** (Banque 5001, Hôpital 5011, Télécom 5021, CERT 5031), comme pour Besu. Le coordinateur, Mallory et les organisations inscrites avec `join` utilisent celui de la Banque.
   - Les nœuds forment un essaim privé : `swarm.key` commune, aucun pair public, et chacun déclare les trois autres comme pairs permanents (`network/ipfs_peering.py`).
   - Chaque agent épingle sur son nœud les paquets dont il a vérifié l'empreinte. Un paquet lu par ses relecteurs existe donc sur plusieurs nœuds, et reste lisible si le nœud du producteur s'arrête (vérifié en arrêtant `cti-ipfs-bank`).
@@ -407,12 +464,11 @@ Médiane sur 5 répétitions. Résultats dans `results/agent-pipeline.json`.
 - Le client `cti-cli` (mot de passe direct) ne sert qu'aux tests du laboratoire. Il faut le désactiver en production.
 - Les échanges avec les agents passent en HTTP non chiffré : c'est acceptable seulement parce qu'ils écoutent sur 127.0.0.1. Un déploiement réel demande du HTTPS.
 - Le coordinateur garde un pouvoir de filtrage : il peut refuser une demande sans vote. Il choisit aussi seul les 5 membres fondateurs et règle les paramètres des autres contrats.
-- Les comptes de démonstration et leurs clés privées sont dans `network/accounts.json`. Ce sont des clés de laboratoire, à ne jamais réutiliser.
-- Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée. Le kit relie les nœuds par un réseau Docker, là où un déploiement réel utiliserait Internet ou un VPN.
+- Les comptes de démonstration sont dans `network/accounts.json`, avec leurs clés privées si le coffre n'est pas utilisé. Ce sont des clés de laboratoire, à ne jamais réutiliser.
+- Le consortium tourne sur une seule machine : l'indépendance réelle des opérateurs n'est pas démontrée. Une organisation peut rejoindre depuis une autre machine, mais les quatre validateurs restent sur celle du consortium.
 - `swarm.key` ferme le réseau IPFS, mais rien ne filtre les nœuds Besu : une liste de nœuds autorisés serait nécessaire en production.
 - Un hébergeur ne peut pas encore mettre fin à un hébergement accepté ; l'organisation hébergée peut changer de nœud à tout moment.
 - Les deux instances MISP partagent un serveur MariaDB et un serveur Valkey pour tenir sur un PC, et communiquent en HTTP sur 127.0.0.1. En production, chaque organisation a la sienne, en HTTPS.
-- L'import URLhaus a été testé jusqu'au refus d'une clé invalide par abuse.ch, mais pas avec une vraie Auth-Key.
 - Non implémentés pour l'instant :
   - les bonus (ZKP, confidentialité différentielle, apprentissage fédéré).
 - Les mesures de débit n'utilisent pas Hyperledger Caliper : un banc maison mesure les mêmes indicateurs.

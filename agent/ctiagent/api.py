@@ -27,10 +27,12 @@ from requests.exceptions import ConnectionError as NodeUnreachable
 from .auth import InvalidToken, KeycloakVerifier, LoginLocked, Session, UserStore, WrongOrganisation, can
 from .chain import ChainError
 from .config import load_settings
+from .vault import VaultError
 from .crypto import IntegrityError
+from .gateway import add_rpc_route
 from .nodes import NodeRequired
 from .service import Agent, NoKeyYet
-from .sources import FeedError, MispError, from_feed, from_misp_event
+from .sources import MispError, from_misp_event
 from .stix_utils import IOC
 
 log = logging.getLogger("ctiagent")
@@ -54,11 +56,6 @@ class PublishIn(BaseModel):
 class VoteIn(BaseModel):
     approve: bool
     novel: bool = False
-
-
-class FeedIn(BaseModel):
-    feed: Literal["feodo", "urlhaus"]
-    limit: int = Field(10, ge=1, le=200)
 
 
 class MispIn(BaseModel):
@@ -188,6 +185,10 @@ def create_app(role: str | None = None) -> FastAPI:
     async def _node_down(_req, _exc: NodeUnreachable):
         return JSONResponse(status_code=503, content={"error": "node-down",
                             "detail": f"le nœud Besu utilisé par votre organisation ne répond pas ({agent.s.rpc_url})"})
+
+    @app.exception_handler(VaultError)
+    async def _vault(_req, exc: VaultError):
+        return JSONResponse(status_code=503, content={"error": "vault", "detail": str(exc)})
 
     @app.exception_handler(NoKeyYet)
     async def _nokey(_req, exc: NoKeyYet):
@@ -324,9 +325,17 @@ def create_app(role: str | None = None) -> FastAPI:
     def answer_guest(account: str, body: HostAnswerIn, _: Session = need("node")):
         return agent.nodes.answer(account, body.accept)
 
+    @app.post("/organizations/nodes/test")
+    def node_test(body: SignedRequestIn):
+        return agent.registry.test_file(body.at, body.signature)
+
+    # Vue consortium du dashboard : annuaire du coordinateur et lecture de la chaîne par notre nœud
+
     @app.get("/directory")
     def directory():
-        return agent.directory()
+        return agent.directory() if agent.is_coordinator else agent.nodes.directory()
+
+    add_rpc_route(app, lambda: agent.s.rpc_url)
 
     @app.get("/intel")
     def catalog(_: Session = need("read")):
@@ -373,14 +382,6 @@ def create_app(role: str | None = None) -> FastAPI:
             return agent.import_to_misp(intel_id)
         except MispError as e:
             raise HTTPException(400, str(e))
-
-    @app.post("/sources/feed")
-    def feed(body: FeedIn, _: Session = need("publish")):
-        try:
-            iocs = from_feed(body.feed, body.limit, auth_key=agent.s.abusech_key)
-        except FeedError as e:
-            raise HTTPException(502, f"flux indisponible : {e}")
-        return {"iocs": [i.__dict__ for i in iocs]}
 
     @app.post("/sources/misp")
     def misp(body: MispIn, _: Session = need("publish")):

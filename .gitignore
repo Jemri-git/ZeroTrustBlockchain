@@ -14,6 +14,7 @@ network/accounts.json
 network/consortium.key
 network/.env
 network/misp/.env
+network/blockscout/.env
 network/misp/agents.json
 network/nodes/
 network/generated/
@@ -21,3 +22,6 @@ network/genesis.json
 network/ipfs/swarm.key
 agent/data/
 contracts/deployments/
+
+# Coffre à clés
+network/vault/keys.json

@@ -1,0 +1,23 @@
+# Coffre à clés HashiCorp Vault (http://127.0.0.1:8200, cette machine seulement).
+# À lancer avec : agent\.venv\Scripts\python network\vault\setup_vault.py installer
+# Le volume contient les clés, chiffrées. « docker compose down -v » les détruirait.
+
+name: cti-vault
+
+services:
+  vault:
+    image: hashicorp/vault:1.21
+    container_name: cti-vault
+    restart: unless-stopped
+    command: ["server"]
+    environment:
+      SKIP_SETCAP: "true"       # pas de verrouillage mémoire : inutile avec disable_mlock
+    volumes:
+      - ./vault.hcl:/vault/config/vault.hcl:ro
+      - data:/vault/file
+      - logs:/vault/logs
+    ports: ["127.0.0.1:8200:8200"]
+
+volumes:
+  data:
+  logs:
