@@ -268,7 +268,7 @@ class Agent:
         return {
             "account": account, **{k: p[k] for k in ("orgId", "status", "requestedAt", "joinedAt", "dossierHash")},
             "dossierReceived": bool(d), "dossierVerified": verified,
-            "name": d["name"] if verified else None, "contact": d["contact"] if verified else None,
+            "name": membership.display_name(d["name"]) if verified else None, "contact": d["contact"] if verified else None,
             "agentUrl": d.get("agentUrl") if verified else None,
             "submittedAt": d.get("submittedAt") if verified else None,
         }
@@ -656,7 +656,7 @@ class Agent:
         content = self.fetch(intel_id)
         info = content["intel"]
         registry = self.chain.c["registry"].address
-        producer = next((o["name"] for o in content["bundle"]["objects"] if o["type"] == "identity"), info["producer"])
+        producer = next((membership.display_name(o["name"]) for o in content["bundle"]["objects"] if o["type"] == "identity"), info["producer"])
         event_id, created = push_to_misp(
             self.s.misp_url, self.s.misp_key, content["title"], [IOC(**i) for i in content["iocs"]],
             # Le registre fait partie de l'identité : la numérotation repart à 1 après un redéploiement

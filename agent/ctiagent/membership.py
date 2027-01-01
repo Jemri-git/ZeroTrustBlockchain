@@ -40,6 +40,12 @@ def make_dossier(*, name: str, contact: str, account: str, org_id: bytes, enc_pu
     }
 
 
+def display_name(name: str) -> str:
+    """Nom affiché. Les premiers réseaux ont inscrit Mallory avec une mention entre parenthèses : le
+    dossier signé ne peut plus changer (son empreinte est sur la chaîne), la mention est donc retirée ici."""
+    return name.removesuffix(" (acteur malveillant simulé)")
+
+
 def dossier_hash(dossier: dict) -> bytes:
     canonical = json.dumps(dossier, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).digest()
