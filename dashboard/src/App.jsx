@@ -8,6 +8,7 @@ const Perms = createContext(new Set());
 const useCan = () => { const p = useContext(Perms); return (x) => p.has(x); };
 const PROFILE_FR = { lecteur: "Lecteur", analyste: "Analyste", responsable: "Responsable" };
 import { consortiumView, recentEvents } from "./chain.js";
+import { Gate, Logo } from "./brand.jsx";
 
 const STATUS_LABEL = {
   PendingReview: "En relecture",
@@ -19,6 +20,8 @@ const STATUS_LABEL = {
 const fmtCTI = (wei) => (Number(BigInt(wei) / 10n ** 15n) / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 });
 const fmtDate = (ts) => new Date(Number(ts) * 1000).toLocaleString("fr-FR");
 const MEMBER_FR = { None: "Non inscrite", Pending: "En attente", Active: "Active", Suspended: "Suspendue", Rejected: "Refusée", Voting: "Vote en cours" };
+const fmtPct = (bps) => (bps / 100).toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const TYPE_FR = { indicator: "Indicateurs" };
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "");
 
 export default function App() {
@@ -154,33 +157,32 @@ export default function App() {
     }
   };
 
+  const toastBox = toast && <div className={`toast ${toast.kind}`} role="status">{toast.msg}</div>;
+  if (!session) {
+    return (
+      <Gate>
+        {joining
+          ? <Join keycloak={isKc} onClose={() => (authCfg?.mode === "new" ? window.location.reload() : setJoining(false))} />
+          : <Login onJoin={BOUND_PORT ? null : () => setJoining(true)} cfg={authCfg} authErr={authErr} opening={opening}
+              onLogged={(s) => { saveSession(port, s); setSession(s); }} />}
+        {toastBox}
+      </Gate>
+    );
+  }
   return (
     <div className="app">
       <header>
-        <div className="brand">
-          <span className="logo">⛓</span>
-          <div>
-            <h1>CTI-Chain</h1>
-            <small>Partage décentralisé de Threat Intelligence</small>
+        <div className="wrap">
+          <div className="brand"><Logo /><b>CTI-Chain</b></div>
+          <div className="user">
+            <span className="avatar" aria-hidden="true">{session.organization?.[0]}</span>
+            <div><b>{session.organization}</b><span className="sub">{session.login} · {PROFILE_FR[session.profile]}</span></div>
+            <button className="ghost" onClick={signOut}>Déconnexion</button>
           </div>
-        </div>
-        <div className="header-right">
-          {session && (
-            <div className="user">
-              <b>{session.login}</b> · {PROFILE_FR[session.profile]}
-              <div className="sub">{session.organization}</div>
-              <button className="ghost" onClick={signOut}>Déconnexion</button>
-            </div>
-          )}
         </div>
       </header>
 
-      {!session && joining ? (
-        <Join keycloak={isKc} onClose={() => (authCfg?.mode === "new" ? window.location.reload() : setJoining(false))} />
-      ) : !session ? (
-        <Login onJoin={BOUND_PORT ? null : () => setJoining(true)} cfg={authCfg} authErr={authErr} opening={opening}
-          onLogged={(s) => { saveSession(port, s); setSession(s); }} />
-      ) : (
+      <div className="wrap">
       <Perms.Provider value={perms}>
       {error && <div className="banner err">{error}</div>}
       {status && <Profile status={status} />}
@@ -216,9 +218,9 @@ export default function App() {
         {tab === "membership" && isCoordinator && <Membership api={api} notify={notify} />}
       </main>
       </Perms.Provider>
-      )}
+      </div>
 
-      {toast && <div className={`toast ${toast.kind}`}>{toast.msg}</div>}
+      {toastBox}
     </div>
   );
 }
@@ -230,11 +232,11 @@ function Profile({ status }) {
       <div><span className="k">Organisation</span><b>{p.name}</b><span className="mono">{short(p.address)}</span></div>
       <div><span className="k">Adhésion</span>
         <b>{p.isCoordinator ? "Coordinateur" : MEMBER_FR[p.status] || p.status}</b>
-        <span>{p.isCoordinator ? "admission des membres" : Object.entries(p.roles).filter(([, v]) => v).map(([k]) => k).join(" · ")}</span></div>
-      <div className="rep"><span className="k">Réputation</span><b>{(p.reputation / 100).toFixed(1)} %</b>
+        <span>{p.isCoordinator ? "admission des membres" : Object.entries(p.roles).filter(([, v]) => v).map(([k]) => ROLE_FR[k] || k).join(" · ")}</span></div>
+      <div className="rep"><span className="k">Réputation</span><b>{fmtPct(p.reputation)} %</b>
         <div className="bar"><i style={{ width: `${p.reputation / 100}%` }} /></div></div>
       <div><span className="k">Solde</span><b>{fmtCTI(p.balance)} CTI</b><span>{p.positive} ✓ · {p.negative} ✗</span></div>
-      <div><span className="k">Réseau</span><b>bloc {status.block}</b><span>IPFS {status.ipfs ? "en ligne" : "hors ligne"}</span></div>
+      <div><span className="k">Réseau</span><b>Bloc {status.block.toLocaleString("fr-FR")}</b><span>IPFS {status.ipfs ? "en ligne" : "hors ligne"}</span></div>
     </section>
   );
 }
@@ -263,7 +265,7 @@ function Catalog({ items, api, run, hasMisp }) {
               <td>{i.id}</td>
               <td>{i.producerName}{i.mine && <em> (vous)</em>}<div className="sub">{fmtDate(i.submittedAt)}</div></td>
               <td><Badge tlp={i.tlp} /></td>
-              <td>{i.intelType}</td>
+              <td>{TYPE_FR[i.intelType] || i.intelType}</td>
               <td><StatusBadge status={i.status} /></td>
               <td>{i.review.approvals} pour · {i.review.rejections} contre
                 <div className="sub">{i.review.reviewerNames.join(", ")}</div></td>
@@ -309,7 +311,7 @@ function IntelModal({ intel, api, run, hasMisp, onClose }) {
   return (
     <div className="modal-bg" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <button className="close" onClick={onClose}>×</button>
+        <button className="close" aria-label="Fermer" onClick={onClose}>×</button>
         <h2>Renseignement #{intel.id} {content && `— ${content.title}`}</h2>
         <p><Badge tlp={intel.tlp} /> <StatusBadge status={intel.status} /> publié par <b>{intel.producerName}</b></p>
         <dl className="proof">
@@ -485,7 +487,7 @@ function Consortium({ port }) {
   return (
     <div className="consortium">
       <div>
-        <h3>Membres (lu directement sur la chaîne, bloc {data.block})</h3>
+        <h3>Membres</h3>
         <table>
           <thead><tr><th>Organisation</th><th>Statut</th><th>Réputation</th><th>Publications</th><th>Bilan</th><th>Solde CTI</th></tr></thead>
           <tbody>
@@ -493,9 +495,9 @@ function Consortium({ port }) {
               <tr key={r.address}>
                 <td>{r.name}<div className="sub mono">{short(r.address)}</div></td>
                 <td>{r.status}</td>
-                <td><div className="bar inline"><i style={{ width: `${r.reputation / 100}%` }} /></div> {(r.reputation / 100).toFixed(1)} %</td>
+                <td><div className="bar inline"><i style={{ width: `${r.reputation / 100}%` }} /></div> {fmtPct(r.reputation)} %</td>
                 <td>{r.submitted}</td>
-                <td>{r.positive} ✓ · {r.negative} ✗</td>
+                <td className="nowrap">{r.positive} ✓ · {r.negative} ✗</td>
                 <td>{r.balance.toLocaleString("fr-FR", { maximumFractionDigits: 1 })}</td>
               </tr>
             ))}
@@ -505,6 +507,7 @@ function Consortium({ port }) {
       <div>
         <h3>Journal d'audit</h3>
         <ul className="events">
+          {!events.length && <li className="sub">Aucun événement récent.</li>}
           {events.map((e, k) => <li key={k}><span className="sub">bloc {e.block}</span> {e.text}</li>)}
         </ul>
       </div>
@@ -793,7 +796,7 @@ function Membership({ api, notify }) {
         </tbody>
       </table>
 
-      <h3>Historique (événements de la chaîne)</h3>
+      <h3>Historique</h3>
       <table>
         <thead><tr><th>Bloc</th><th>Événement</th><th>Organisation</th><th>Justification</th></tr></thead>
         <tbody>
@@ -899,37 +902,36 @@ function Login({ cfg, authErr, opening, onLogged, onJoin }) {
     }
   };
   const joinLink = onJoin && (
-    <p className="join-link">Votre organisation n'est pas encore membre ?
-      <button type="button" className="ghost" onClick={onJoin}>Rejoindre le consortium</button></p>
+    <div className="join-link"><span>Nouvelle organisation ?</span>
+      <button type="button" className="ghost" onClick={onJoin}>Rejoindre le consortium</button></div>
   );
   if (!cfg) {
-    return <div className="login card"><h2>Connexion</h2>{authErr ? <p className="ko">{authErr}</p> : <p className="sub">Contact de l'agent…</p>}{authErr && joinLink}</div>;
+    return <div className="login"><h2>Connexion</h2>{authErr ? <p className="ko">{authErr}</p> : <p className="sub">Chargement…</p>}{authErr && joinLink}</div>;
   }
   if (cfg.mode === "new") {
     return (
-      <div className="login card">
+      <div className="login">
         <h2>Bienvenue</h2>
-        <p>Cette machine est reliée au consortium, mais aucune organisation n'y est encore inscrite.</p>
+        <p className="sub">Inscrivez votre organisation pour commencer.</p>
         <button onClick={onJoin}>Rejoindre le consortium</button>
       </div>
     );
   }
   if (cfg.mode === "keycloak") {
     return (
-      <div className="login card">
+      <div className="login">
         <h2>Connexion</h2>
-        {BOUND_PORT && <p className="sub">Agent de {cfg.name} · http://127.0.0.1:{BOUND_PORT}</p>}
-        <p>L'identité des utilisateurs est gérée par le Keycloak du consortium ({cfg.keycloakUrl}). Votre compte détermine votre organisation.</p>
+        {BOUND_PORT && <p className="org">{cfg.name}</p>}
         {authErr && <p className="ko">{authErr}</p>}
         {authErr ? <button className="ghost" onClick={keycloakLogout}>Changer de compte</button>
-          : <button onClick={keycloakLogin} disabled={opening}>{opening ? "Ouverture de votre espace…" : "Se connecter avec Keycloak"}</button>}
+          : <button onClick={keycloakLogin} disabled={opening}>{opening ? "Ouverture de votre espace…" : "Se connecter"}</button>}
         {!opening && joinLink}
       </div>
     );
   }
   if (!BOUND_PORT) {
     return (
-      <div className="login card">
+      <div className="login">
         <h2>Connexion</h2>
         <p>Sans Keycloak, chaque agent gère ses propres comptes : lancez le dashboard de votre organisation avec <code>VITE_AGENT_PORT</code>.</p>
         {joinLink}
@@ -937,9 +939,9 @@ function Login({ cfg, authErr, opening, onLogged, onJoin }) {
     );
   }
   return (
-    <form className="login card" onSubmit={submit}>
+    <form className="login" onSubmit={submit}>
       <h2>Connexion</h2>
-      <p className="sub">Agent de {cfg.name} · http://127.0.0.1:{BOUND_PORT}</p>
+      <p className="org">{cfg.name}</p>
       <label>Identifiant<input autoComplete="username" value={loginName} onChange={(e) => setLoginName(e.target.value)} /></label>
       <label>Mot de passe<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
       {err && <p className="ko">{err}</p>}
@@ -973,7 +975,7 @@ function Join({ keycloak, onClose }) {
 
   if (done) {
     return (
-      <div className="login card">
+      <div className="login">
         <h2>Demande envoyée</h2>
         <p><b>{done.name}</b> est maintenant en attente d'admission.</p>
         <ol className="steps">
@@ -989,7 +991,7 @@ function Join({ keycloak, onClose }) {
     );
   }
   return (
-    <form className="login card" onSubmit={submit}>
+    <form className="login" onSubmit={submit}>
       <h2>Rejoindre le consortium</h2>
       <p className="sub">Le nom et le contact sont transmis au coordinateur ; seul le nom est montré aux membres, qui votent votre admission. Rien de tout cela n'est inscrit sur la blockchain.</p>
       <label>Nom de l'organisation
