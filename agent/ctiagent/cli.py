@@ -163,7 +163,7 @@ def serve_all() -> None:
 
 def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s")
-    # httpx journalise l'URL complète de chaque requête : celle d'URLhaus contient la clé abuse.ch
+    # httpx journalise chaque requête : inutile ici
     logging.getLogger("httpx").setLevel(logging.WARNING)
     ap = argparse.ArgumentParser(prog="ctiagent")
     sub = ap.add_subparsers(dest="cmd", required=True)

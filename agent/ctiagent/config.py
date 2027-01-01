@@ -6,7 +6,6 @@ organisation inscrite avec « ctiagent join » a son compte dans agent/data/<rol
 Variables d'environnement reconnues : CTI_ROLE, CTI_RPC_URL, CTI_IPFS_URL,
 CTI_DEPLOYMENT, CTI_ACCOUNTS, CTI_CONSORTIUM_KEY_FILE, CTI_DATA_DIR,
 CTI_MISP_URL, CTI_MISP_KEY (sinon network/misp/agents.json, écrit par setup_misp.py),
-CTI_ABUSECH_KEY (Auth-Key abuse.ch, pour URLhaus),
 CTI_COORDINATOR_URL (agent du coordinateur : dossiers d'adhésion et annuaire),
 CTI_AUTH (keycloak par défaut, ou local), CTI_KEYCLOAK_URL, CTI_KEYCLOAK_REALM.
 
@@ -63,7 +62,6 @@ class Settings:
     entry_rpc_url: str = DEFAULT_RPC["admin"]
     entry_ipfs_url: str = DEFAULT_IPFS["admin"]
     misp_url: str | None = None
-    abusech_key: str | None = None
     misp_key: str | None = None
     port: int | None = None
     coordinator_url: str = "http://127.0.0.1:8100"
@@ -154,7 +152,6 @@ def load_settings(role: str | None = None, secrets: bool = True) -> Settings:
         data_dir=data_dir,
         misp_url=os.environ.get("CTI_MISP_URL", misp.get("url")),
         misp_key=os.environ.get("CTI_MISP_KEY", misp.get("key")),
-        abusech_key=os.environ.get("CTI_ABUSECH_KEY"),
         port=acct.get("port") or DEFAULT_PORTS.get(role),
         coordinator_url=os.environ.get("CTI_COORDINATOR_URL") or gateway_url() or "http://127.0.0.1:8100",
         auth_mode=auth_mode(),

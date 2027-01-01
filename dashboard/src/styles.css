@@ -109,7 +109,7 @@ td.actions > * { margin: 0 6px 6px 0; }
 pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; max-height: 260px; overflow: auto; font-size: 12px; }
 .iocs { margin: 12px 0; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
-input.small { width: 150px; }
+input.small { width: 200px; }
 
 .publish { display: grid; grid-template-columns: 3fr 2fr; gap: 20px; }
 .form { display: flex; flex-direction: column; gap: 12px; background: #fff; padding: 18px; border-radius: 10px; border: 1px solid var(--line); }

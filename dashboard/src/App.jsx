@@ -354,13 +354,6 @@ function Publish({ api, run, hasMisp, onDone }) {
     return { type: guessType(value), value: value.trim(), description: rest.join(" ") };
   });
 
-  const loadFeed = async (feed) => {
-    const r = await run(() => api.feed(feed, 10));
-    if (r) {
-      setText(r.iocs.map((i) => `${i.value}  # ${i.description}`).join("\n"));
-      if (!title) setTitle(feed === "feodo" ? "Serveurs C2 de botnets (Feodo Tracker)" : "URL de distribution de malwares (URLhaus)");
-    }
-  };
   const loadMisp = async () => {
     const r = await run(() => api.misp(mispId));
     if (r) { setText(r.iocs.map((i) => `${i.value}  # ${i.description}`).join("\n")); setTitle(r.title); if (r.tlp) setTlp(r.tlp); }
@@ -389,14 +382,12 @@ function Publish({ api, run, hasMisp, onDone }) {
           <textarea rows={9} className="mono" value={text} onChange={(e) => setText(e.target.value)}
             placeholder={"185.220.101.4  # serveur C2\nsecure-login-bank.com  # domaine de phishing\n10.0.0.12  # IP interne : sera retirée"} />
         </label>
-        <div className="row">
-          <button className="ghost" onClick={() => loadFeed("feodo")}>Importer Feodo Tracker</button>
-          <button className="ghost" onClick={() => loadFeed("urlhaus")}>Importer URLhaus</button>
-          {hasMisp && (<>
+        {hasMisp && (
+          <div className="row">
             <input className="small" placeholder="ID événement MISP" value={mispId} onChange={(e) => setMispId(e.target.value)} />
             <button className="ghost" onClick={loadMisp} disabled={!mispId}>Importer de MISP</button>
-          </>)}
-        </div>
+          </div>
+        )}
         <button disabled={busy || !title || !iocs.length} onClick={submit}>{busy ? "Chiffrement et publication…" : `Publier ${iocs.length} indicateur(s)`}</button>
       </div>
       <aside>

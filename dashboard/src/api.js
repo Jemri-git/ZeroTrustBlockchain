@@ -132,7 +132,6 @@ export function agentApi(port, token, onUnauthorized) {
     revoke: (id) => req("POST", `/intel/${id}/revoke`),
     exportIntel: (id, fmt) => req("GET", `/intel/${id}/export?fmt=${fmt}`),
     toMisp: (id) => req("POST", `/intel/${id}/misp`),
-    feed: (feed, limit) => req("POST", "/sources/feed", { feed, limit }),
     misp: (eventId) => req("POST", "/sources/misp", { eventId }),
     organizations: () => req("GET", "/organizations"),
     membershipHistory: () => req("GET", "/organizations/history"),

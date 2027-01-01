@@ -64,17 +64,6 @@ cd agent
 cd dashboard; npm install; npm run dev
 ```
 
-### Flux abuse.ch (facultatif)
-
-- **URLhaus** exige depuis le 21/10/2026 une Auth-Key abuse.ch gratuite, à créer sur https://auth.abuse.ch/. Définissez-la avant de lancer les agents, sinon le bouton « Importer URLhaus » affiche un message d'explication :
-
-  ```powershell
-  $env:CTI_ABUSECH_KEY = "votre-cle"
-  ```
-
-  La clé figure dans l'URL d'export d'abuse.ch : l'agent ne journalise donc pas les URL de ses requêtes HTTP, et ses messages d'erreur ne la reprennent jamais.
-- **Feodo Tracker** n'exige pas de clé, mais abuse.ch indique que ce jeu de données est actuellement presque vide (une seule IP, non mise à jour depuis mars 2026).
-
 ### MISP (facultatif)
 
 Deux instances MISP indépendantes, une pour la Banque et une pour l'Hôpital. Les autres organisations n'en ont pas : leurs boutons MISP sont masqués.
@@ -139,7 +128,7 @@ Le profil vient du rôle de realm de l'utilisateur :
 | Profil (rôle Keycloak) | Peut faire |
 |---|---|
 | lecteur | consulter le catalogue, lire et exporter les renseignements déjà accessibles |
-| analyste | + publier, importer des sources (abuse.ch, MISP), relire et voter, exporter vers MISP |
+| analyste | + publier, importer depuis MISP, relire et voter, exporter vers MISP |
 | responsable | + engager l'organisation : payer un accès en tokens CTI, retirer une publication ; voter sur les adhésions ; choisir les nœuds et répondre aux demandes d'hébergement ; sur l'agent du coordinateur, donner un avis sur les demandes et suspendre un membre |
 
 ```powershell
@@ -263,7 +252,7 @@ Devenir membre ne donne pas le rôle de validateur QBFT. Ajouter un validateur r
 
 ## Fonctionnement
 
-1. **Publication** : l'agent du producteur importe des IoC (saisie, flux abuse.ch ou événement MISP).
+1. **Publication** : l'agent du producteur importe des IoC (saisie ou événement MISP).
    - Il retire les IP et domaines internes et les doublons, puis produit un bundle STIX 2.1.
    - Il chiffre le bundle en AES-256-GCM et le dépose sur le nœud IPFS de son organisation.
    - Il appelle `CTIRegistry.submitIntel` avec seulement le CID, le SHA-256 du paquet chiffré, une empreinte HMAC de déduplication, le niveau TLP et le type.
@@ -466,7 +455,6 @@ Médiane sur 5 répétitions. Résultats dans `results/agent-pipeline.json`.
 - `swarm.key` ferme le réseau IPFS, mais rien ne filtre les nœuds Besu : une liste de nœuds autorisés serait nécessaire en production.
 - Un hébergeur ne peut pas encore mettre fin à un hébergement accepté ; l'organisation hébergée peut changer de nœud à tout moment.
 - Les deux instances MISP partagent un serveur MariaDB et un serveur Valkey pour tenir sur un PC, et communiquent en HTTP sur 127.0.0.1. En production, chaque organisation a la sienne, en HTTPS.
-- L'import URLhaus a été testé jusqu'au refus d'une clé invalide par abuse.ch, mais pas avec une vraie Auth-Key.
 - Non implémentés pour l'instant :
   - les bonus (ZKP, confidentialité différentielle, apprentissage fédéré).
 - Les mesures de débit n'utilisent pas Hyperledger Caliper : un banc maison mesure les mêmes indicateurs.

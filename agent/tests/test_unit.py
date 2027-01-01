@@ -91,30 +91,6 @@ def test_bundle_roundtrip_and_exports():
     assert "185.220.101.4:cti-chain-1-ipv4" in cdb and "http://" not in cdb
 
 
-def test_urlhaus_requires_auth_key():
-    import pytest
-    from ctiagent.sources import FeedError, from_feed
-
-    with pytest.raises(FeedError, match="CTI_ABUSECH_KEY"):
-        from_feed("urlhaus", auth_key=None)
-
-
-def test_urlhaus_csv_parsing():
-    from ctiagent.sources import parse_urlhaus_csv
-
-    sample = (
-        "################################################################\n"
-        "# abuse.ch URLhaus Database Dump (CSV - recent URLs only)      #\n"
-        "# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n"
-        '"3401","2026-12-16 18:00:01","http://198.51.100.7/bins/x86","online","2026-12-16 18:00:01",'
-        '"malware_download","elf,mirai","https://urlhaus.abuse.ch/url/3401/","r1"\n'
-        '"3400","2026-12-16 17:59:12","https://dl.example-bad.com/a,b.exe","offline","","malware_download",'
-        '"exe","https://urlhaus.abuse.ch/url/3400/","r2"\n'
-    )
-    assert parse_urlhaus_csv(sample, 10) == ["http://198.51.100.7/bins/x86", "https://dl.example-bad.com/a,b.exe"]
-    assert parse_urlhaus_csv(sample, 1) == ["http://198.51.100.7/bins/x86"]
-
-
 def test_membership_dossier_hash_and_signature():
     from eth_account import Account
 

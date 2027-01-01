@@ -32,7 +32,7 @@ from .crypto import IntegrityError
 from .gateway import add_rpc_route
 from .nodes import NodeRequired
 from .service import Agent, NoKeyYet
-from .sources import FeedError, MispError, from_feed, from_misp_event
+from .sources import MispError, from_misp_event
 from .stix_utils import IOC
 
 log = logging.getLogger("ctiagent")
@@ -56,11 +56,6 @@ class PublishIn(BaseModel):
 class VoteIn(BaseModel):
     approve: bool
     novel: bool = False
-
-
-class FeedIn(BaseModel):
-    feed: Literal["feodo", "urlhaus"]
-    limit: int = Field(10, ge=1, le=200)
 
 
 class MispIn(BaseModel):
@@ -387,14 +382,6 @@ def create_app(role: str | None = None) -> FastAPI:
             return agent.import_to_misp(intel_id)
         except MispError as e:
             raise HTTPException(400, str(e))
-
-    @app.post("/sources/feed")
-    def feed(body: FeedIn, _: Session = need("publish")):
-        try:
-            iocs = from_feed(body.feed, body.limit, auth_key=agent.s.abusech_key)
-        except FeedError as e:
-            raise HTTPException(502, f"flux indisponible : {e}")
-        return {"iocs": [i.__dict__ for i in iocs]}
 
     @app.post("/sources/misp")
     def misp(body: MispIn, _: Session = need("publish")):
