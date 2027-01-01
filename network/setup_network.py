@@ -30,7 +30,7 @@ NAMES = {
     "hospital": "Hôpital",
     "telecom": "Télécom",
     "cert": "CERT",
-    "mallory": "Mallory Corp (acteur malveillant simulé)",
+    "mallory": "Mallory Corp",
 }
 
 
